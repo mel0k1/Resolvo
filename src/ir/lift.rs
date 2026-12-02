@@ -29,8 +29,8 @@ enum FlagCtx {
     Cmp { a: Expr, b: Expr, s: u8 },
     Logic { r: Expr },
     Arith { r: Expr, a: Expr, b: Expr, s: u8, add: bool },
-    Inc { a: Expr, s: u8 },
-    Dec { a: Expr, s: u8 },
+    Inc { a: Expr, r: Expr, s: u8 },
+    Dec { a: Expr, r: Expr, s: u8 },
     Neg { a: Expr, s: u8 },
     Shift { r: Expr },
 }
@@ -175,16 +175,30 @@ fn refine(ctx: &FlagCtx, cond: Cond) -> Option<Expr> {
                 _ => None,
             }
         }
-        FlagCtx::Inc { a, s } => match cond {
-            Cond::O => Some(Expr::cond(Cond::E, a.clone(), Expr::imm(max_value(*s), *s))),
-            Cond::No => Some(Expr::cond(Cond::Ne, a.clone(), Expr::imm(max_value(*s), *s))),
-            _ => None,
-        },
-        FlagCtx::Dec { a, s } => match cond {
-            Cond::O => Some(Expr::cond(Cond::E, a.clone(), Expr::imm(min_value(*s), *s))),
-            Cond::No => Some(Expr::cond(Cond::Ne, a.clone(), Expr::imm(min_value(*s), *s))),
-            _ => None,
-        },
+        FlagCtx::Inc { a, r, s } => {
+            let z = Expr::imm(0, *s);
+            match cond {
+                Cond::E => Some(Expr::cond(Cond::E, r.clone(), z)),
+                Cond::Ne => Some(Expr::cond(Cond::Ne, r.clone(), z)),
+                Cond::S => Some(Expr::cond(Cond::L, r.clone(), z)),
+                Cond::Ns => Some(Expr::cond(Cond::Ge, r.clone(), z)),
+                Cond::O => Some(Expr::cond(Cond::E, a.clone(), Expr::imm(umax_value(*s), *s))),
+                Cond::No => Some(Expr::cond(Cond::Ne, a.clone(), Expr::imm(umax_value(*s), *s))),
+                _ => None,
+            }
+        }
+        FlagCtx::Dec { a, r, s } => {
+            let z = Expr::imm(0, *s);
+            match cond {
+                Cond::E => Some(Expr::cond(Cond::E, r.clone(), z)),
+                Cond::Ne => Some(Expr::cond(Cond::Ne, r.clone(), z)),
+                Cond::S => Some(Expr::cond(Cond::L, r.clone(), z)),
+                Cond::Ns => Some(Expr::cond(Cond::Ge, r.clone(), z)),
+                Cond::O => Some(Expr::cond(Cond::E, a.clone(), Expr::imm(min_value(*s), *s))),
+                Cond::No => Some(Expr::cond(Cond::Ne, a.clone(), Expr::imm(min_value(*s), *s))),
+                _ => None,
+            }
+        }
         FlagCtx::Neg { a, s } => {
             let z = Expr::imm(0, *s);
             match cond {
@@ -269,12 +283,14 @@ fn flag_defs(ctx: &FlagCtx) -> Vec<Stmt> {
                 Stmt::Set(of, ofe),
             ]
         }
-        FlagCtx::Inc { a, s } => vec![
-            Stmt::Set(sf, Expr::cond(Cond::L, a.clone(), Expr::imm(0, *s))),
-            Stmt::Set(of, Expr::cond(Cond::E, a.clone(), Expr::imm(max_value(*s), *s))),
+        FlagCtx::Inc { a, r, s } => vec![
+            Stmt::Set(zf, Expr::cond(Cond::E, r.clone(), Expr::imm(0, *s))),
+            Stmt::Set(sf, Expr::cond(Cond::L, r.clone(), Expr::imm(0, *s))),
+            Stmt::Set(of, Expr::cond(Cond::E, a.clone(), Expr::imm(umax_value(*s), *s))),
         ],
-        FlagCtx::Dec { a, s } => vec![
-            Stmt::Set(sf, Expr::cond(Cond::L, a.clone(), Expr::imm(0, *s))),
+        FlagCtx::Dec { a, r, s } => vec![
+            Stmt::Set(zf, Expr::cond(Cond::E, r.clone(), Expr::imm(0, *s))),
+            Stmt::Set(sf, Expr::cond(Cond::L, r.clone(), Expr::imm(0, *s))),
             Stmt::Set(of, Expr::cond(Cond::E, a.clone(), Expr::imm(min_value(*s), *s))),
         ],
         FlagCtx::Neg { a, s } => vec![
@@ -550,7 +566,11 @@ fn lift_insn(lf: &mut Lifter, insn: &Insn, next: u64) -> Option<FlagCtx> {
                         tr,
                         Expr::bin(BinOp::Add, Expr::var(ta), Expr::imm(1, size), size),
                     ));
-                    let ctx = FlagCtx::Inc { a: Expr::var(ta), s: size };
+                    let ctx = FlagCtx::Inc {
+                        a: Expr::var(ta),
+                        r: Expr::var(tr),
+                        s: size,
+                    };
                     for d in flag_defs(&ctx) {
                         lf.emit(d);
                     }
@@ -574,7 +594,11 @@ fn lift_insn(lf: &mut Lifter, insn: &Insn, next: u64) -> Option<FlagCtx> {
                         tr,
                         Expr::bin(BinOp::Sub, Expr::var(ta), Expr::imm(1, size), size),
                     ));
-                    let ctx = FlagCtx::Dec { a: Expr::var(ta), s: size };
+                    let ctx = FlagCtx::Dec {
+                        a: Expr::var(ta),
+                        r: Expr::var(tr),
+                        s: size,
+                    };
                     for d in flag_defs(&ctx) {
                         lf.emit(d);
                     }
@@ -1045,10 +1069,15 @@ pub fn lift_block(block: &Block) -> IRBlock {
         }
         ctx = lift_insn(&mut lf, insn, insn.end());
     }
+    let fall = block
+        .insns
+        .last()
+        .map(|i| i.end())
+        .unwrap_or(block.addr);
     IRBlock {
         addr: block.addr,
         stmts: lf.out,
-        term: Term::Stop,
+        term: Term::Fall(fall),
     }
 }
 
@@ -1062,6 +1091,7 @@ pub fn lift_function(f: &Function) -> IRFunction {
         name: f.name.clone(),
         blocks,
         has_indirect: f.has_indirect,
+        has_ret: true,
     }
 }
 

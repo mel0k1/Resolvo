@@ -162,8 +162,46 @@ fn explore_function(
     let mut blocks: BTreeMap<u64, Block> = BTreeMap::new();
     let mut leaders: Vec<u64> = vec![start];
     let mut seen: HashSet<u64> = HashSet::new();
+    let mut queued: HashSet<u64> = HashSet::from([start]);
     let mut has_indirect = false;
     while let Some(addr) = leaders.pop() {
+        let split_needed = blocks
+            .range(..addr)
+            .next_back()
+            .map(|(&baddr, b)| baddr < addr && b.end_addr() > addr)
+            .unwrap_or(false);
+        if split_needed {
+            let (&baddr, _) = blocks.range(..addr).next_back().unwrap();
+            let (tail, orig_succs, orig_switch) = {
+                let b = blocks.get_mut(&baddr).unwrap();
+                let idx = b
+                    .insns
+                    .iter()
+                    .position(|i| i.addr == addr)
+                    .unwrap_or(usize::MAX);
+                if idx == usize::MAX {
+                    (Vec::new(), Vec::new(), Vec::new())
+                } else {
+                    let tail = b.insns.split_off(idx);
+                    let orig_succs = std::mem::take(&mut b.succs);
+                    let orig_switch = std::mem::take(&mut b.switch_targets);
+                    (tail, orig_succs, orig_switch)
+                }
+            };
+            if !tail.is_empty() {
+                blocks.insert(
+                    addr,
+                    Block {
+                        addr,
+                        insns: tail,
+                        succs: orig_succs,
+                        switch_targets: orig_switch,
+                    },
+                );
+                let b = blocks.get_mut(&baddr).unwrap();
+                b.succs = vec![(EdgeKind::Fall, addr)];
+            }
+        }
         if seen.contains(&addr) || blocks.contains_key(&addr) {
             continue;
         }
@@ -180,6 +218,10 @@ fn explore_function(
         };
         let mut p = addr;
         loop {
+            if p != addr && (blocks.contains_key(&p) || seen.contains(&p) || queued.contains(&p)) {
+                block.succs.push((EdgeKind::Fall, p));
+                break;
+            }
             if blocks.contains_key(&p) {
                 block.succs.push((EdgeKind::Fall, p));
                 break;
@@ -190,6 +232,7 @@ fn explore_function(
             match &insn.kind {
                 InsnKind::Jmp => {
                     if let Some(Operand::Imm(t)) = insn.ops.first() {
+                        queued.insert(*t as u64);
                         leaders.push(*t as u64);
                         block.succs.push((EdgeKind::Jump, *t as u64));
                     } else if let Some(Operand::Mem(m)) = insn.ops.first() {
@@ -197,6 +240,7 @@ fn explore_function(
                             Some(targets) => {
                                 block.switch_targets = targets.clone();
                                 for t in targets {
+                                    queued.insert(t);
                                     leaders.push(t);
                                 }
                             }
@@ -211,12 +255,15 @@ fn explore_function(
                 }
                 k if is_conditional(k) => {
                     if let Some(Operand::Imm(t)) = insn.ops.first() {
+                        queued.insert(*t as u64);
+                        queued.insert(*t as u64);
                         leaders.push(*t as u64);
                         block.succs.push((EdgeKind::Branch, *t as u64));
                     } else {
                         has_indirect = true;
                     }
                     block.succs.push((EdgeKind::Fall, next));
+                    queued.insert(next);
                     leaders.push(next);
                     break;
                 }

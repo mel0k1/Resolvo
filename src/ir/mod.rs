@@ -1,5 +1,7 @@
 pub mod lift;
 
+pub use lift::lift_function;
+
 use crate::core::{Cond, Reg};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -147,7 +149,7 @@ pub enum Term {
     Switch(Expr, Vec<(i64, u64)>, Option<u64>),
     Ret(Option<Expr>),
     Stop,
-    Fall,
+    Fall(u64),
 }
 
 #[derive(Clone, Debug)]
@@ -163,6 +165,7 @@ pub struct IRFunction {
     pub name: Option<String>,
     pub blocks: BTreeMapIR,
     pub has_indirect: bool,
+    pub has_ret: bool,
 }
 
 pub type BTreeMapIR = std::collections::BTreeMap<u64, IRBlock>;
@@ -195,11 +198,23 @@ pub fn max_value(size: u8) -> i64 {
     (1i64 << (size * 8 - 1)) - 1
 }
 
+pub fn umax_value(size: u8) -> i64 {
+    mask_value(-1, size)
+}
+
 pub fn mask_value(v: i64, size: u8) -> i64 {
     match size {
         1 => v as i8 as i64 & 0xff,
         2 => v as i16 as i64 & 0xffff,
         4 => v as i32 as i64 & 0xffff_ffff,
         _ => v,
+    }
+}
+
+pub fn simplify_neg(e: Expr) -> Expr {
+    match e {
+        Expr::Imm(v, s) => Expr::imm(if v != 0 { 0 } else { 1 }, s),
+        Expr::Cond { c, a, b } => Expr::Cond { c: c.invert(), a, b },
+        other => Expr::un(UnOp::Not, other, 1),
     }
 }
