@@ -5,7 +5,7 @@ pub mod types;
 
 use crate::analysis::explore;
 use crate::ir::{lift_function, IRFunction};
-use crate::loader::{raw, Binary};
+use crate::loader::Binary;
 
 pub struct DecompOptions {
     pub deobf: bool,
@@ -64,6 +64,7 @@ pub fn decompile(bin: &Binary, funcs: Vec<IRFunction>, opts: &DecompOptions) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::loader::raw;
 
     fn decomp(code: &[u8], base: u64) -> String {
         let bin = raw::parse(code, base).unwrap();
@@ -74,9 +75,9 @@ mod tests {
     fn straight_line_folds_constants() {
         let base = 0x10000u64;
         let code = [
-            0xb8, 0x05, 0x00, 0x00, 0x00, // mov eax, 5
-            0x83, 0xc0, 0x03, // add eax, 3
-            0xc3, // ret
+            0xb8, 0x05, 0x00, 0x00, 0x00,
+            0x83, 0xc0, 0x03,
+            0xc3,
         ];
         let c = decomp(&code, base);
         assert!(c.contains("uint64_t sub_10000()"), "{c}");
@@ -88,10 +89,10 @@ mod tests {
     fn branch_becomes_if() {
         let base = 0x20000u64;
         let code = [
-            0x83, 0xf8, 0x05, // cmp eax, 5
-            0x74, 0x05, // je +5 -> ret
-            0xb8, 0x01, 0x00, 0x00, 0x00, // mov eax, 1
-            0xc3, // ret (at +7)
+            0x83, 0xf8, 0x05,
+            0x74, 0x05,
+            0xb8, 0x01, 0x00, 0x00, 0x00,
+            0xc3,
         ];
         let c = decomp(&code, base);
         assert!(c.contains("if ("), "{c}");
@@ -103,10 +104,10 @@ mod tests {
     fn loop_becomes_while() {
         let base = 0x30000u64;
         let code = [
-            0xb9, 0x03, 0x00, 0x00, 0x00, // mov ecx, 3
-            0x83, 0xe9, 0x01, // sub ecx, 1
-            0x75, 0xfb, // jnz -5
-            0xc3, // ret
+            0xb9, 0x03, 0x00, 0x00, 0x00,
+            0x83, 0xe9, 0x01,
+            0x75, 0xfb,
+            0xc3,
         ];
         let c = decomp(&code, base);
         assert!(c.contains("while (true)"), "{c}");
@@ -118,10 +119,10 @@ mod tests {
     fn void_function_returns_nothing() {
         let base = 0x40000u64;
         let code = [
-            0x55, // push rbp
-            0x48, 0x89, 0xe5, // mov rbp, rsp
-            0x5d, // pop rbp
-            0xc3, // ret
+            0x55,
+            0x48, 0x89, 0xe5,
+            0x5d,
+            0xc3,
         ];
         let c = decomp(&code, base);
         assert!(c.contains("void sub_40000()"), "{c}");
@@ -132,9 +133,9 @@ mod tests {
     fn arg_register_detected() {
         let base = 0x50000u64;
         let code = [
-            0x89, 0xf8, // mov eax, edi
-            0x01, 0xc8, // add eax, ecx
-            0xc3, // ret
+            0x89, 0xf8,
+            0x01, 0xc8,
+            0xc3,
         ];
         let c = decomp(&code, base);
         assert!(c.contains("uint64_t rdi"), "{c}");
@@ -146,8 +147,8 @@ mod tests {
     fn memory_ops_render_as_pointers() {
         let base = 0x60000u64;
         let code = [
-            0x48, 0x8b, 0x45, 0x00, // mov rax, [rbp+0]
-            0x48, 0x89, 0x45, 0xf8, // mov [rbp-8], rax
+            0x48, 0x8b, 0x45, 0x00,
+            0x48, 0x89, 0x45, 0xf8,
             0xc3,
         ];
         let c = decomp(&code, base);

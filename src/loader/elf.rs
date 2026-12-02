@@ -16,10 +16,17 @@ fn cstr_at(data: &[u8], off: usize, cap: usize) -> String {
     String::from_utf8_lossy(&data[off..end]).into_owned()
 }
 
-fn read_symbols(data: &[u8], symtabs: &[(u64, u64, u32, u64)], strtabs: &[(u64, u64)]) -> Vec<Symbol> {
+fn read_symbols(
+    data: &[u8],
+    symtabs: &[(u64, u64, u32, u64)],
+    strtabs: &[(u32, u64, u64)],
+) -> Vec<Symbol> {
     let mut out = Vec::new();
     for &(sh_off, sh_size, sh_link, sh_entsize) in symtabs.iter() {
-        let strtab = strtabs.get(sh_link as usize).copied();
+        let strtab = strtabs
+            .iter()
+            .find(|(idx, _, _)| *idx == sh_link)
+            .map(|&(_, off, _)| (off, sh_size));
         let entsize = sh_entsize.max(24) as usize;
         let n = (sh_size / entsize as u64) as usize;
         for i in 0..n {
@@ -31,7 +38,13 @@ fn read_symbols(data: &[u8], symtabs: &[(u64, u64, u32, u64)], strtabs: &[(u64, 
             let st_info = data.get(e + 4).copied().unwrap_or(0);
             let st_value = rd64(data, e + 8).unwrap_or(0);
             let st_size = rd64(data, e + 16).unwrap_or(0);
-            if st_info & 0xf != STT_FUNC || st_value == 0 {
+            let st_shndx = data
+                .get(e + 6..e + 8)
+                .map(|b| u16::from_le_bytes([b[0], b[1]]))
+                .unwrap_or(0);
+            let addr = st_value;
+            let _ = st_shndx;
+            if st_info & 0xf != STT_FUNC || addr == 0 {
                 continue;
             }
             let mut name = String::new();
@@ -48,7 +61,7 @@ fn read_symbols(data: &[u8], symtabs: &[(u64, u64, u32, u64)], strtabs: &[(u64, 
             }
             out.push(Symbol {
                 name,
-                addr: st_value,
+                addr,
                 size: st_size,
                 kind: SymKind::Func,
             });
@@ -115,7 +128,7 @@ pub fn parse(data: &[u8]) -> Result<Binary, String> {
     }
 
     let mut symtabs = Vec::new();
-    let mut strtabs = Vec::new();
+    let mut strtabs: Vec<(u32, u64, u64)> = Vec::new();
     if shoff != 0 && shnum > 0 {
         for i in 0..shnum {
             let e = shoff as usize + (i * shentsize.max(64)) as usize;
@@ -131,7 +144,7 @@ pub fn parse(data: &[u8]) -> Result<Binary, String> {
                 symtabs.push((sh_offset, sh_size, sh_link, sh_entsize));
             }
             if sh_type == 3 {
-                strtabs.push((sh_offset, sh_size));
+                strtabs.push((i as u32, sh_offset, sh_size));
             }
         }
     }

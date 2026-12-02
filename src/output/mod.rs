@@ -1,0 +1,239 @@
+use crate::analysis::Program;
+use crate::core::{insn_bytes_hex, Insn};
+use crate::loader::Binary;
+
+pub fn json_escape(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+pub fn asm_listing(bin: &Binary, prog: &Program) -> String {
+    let mut out = String::new();
+    for f in &prog.funcs {
+        let name = f
+            .name
+            .clone()
+            .unwrap_or_else(|| format!("sub_{:x}", f.addr));
+        out.push_str(&format!("{name}:\n"));
+        for b in f.blocks.values() {
+            for i in &b.insns {
+                out.push_str(&format_insn_line(bin, i, &f.blocks));
+            }
+            let succ: Vec<String> = b
+                .succs
+                .iter()
+                .map(|(k, t)| format!("{} 0x{t:x}", edge_name(*k)))
+                .collect();
+            if !succ.is_empty() {
+                out.push_str(&format!("      ; -> {}\n", succ.join(", ")));
+            }
+            if !b.switch_targets.is_empty() {
+                let targets: Vec<String> = b
+                    .switch_targets
+                    .iter()
+                    .map(|t| format!("0x{t:x}"))
+                    .collect();
+                out.push_str(&format!(
+                    "      ; switch -> {} targets\n",
+                    targets.len()
+                ));
+            }
+        }
+        out.push('\n');
+    }
+    out
+}
+
+fn edge_name(e: crate::analysis::EdgeKind) -> &'static str {
+    match e {
+        crate::analysis::EdgeKind::Fall => "fall",
+        crate::analysis::EdgeKind::Branch => "branch",
+        crate::analysis::EdgeKind::Jump => "jump",
+    }
+}
+
+fn format_insn_line(
+    bin: &Binary,
+    i: &Insn,
+    _blocks: &std::collections::BTreeMap<u64, crate::analysis::Block>,
+) -> String {
+    let bytes = match bin.read(i.addr, i.len as usize) {
+        Some(b) => insn_bytes_hex(&b),
+        None => "?".to_string(),
+    };
+    let mut line = format!("{:8x}: {:<24} {}\n", i.addr, bytes, i);
+    if let Some(t) = i.direct_target() {
+        if let Some(name) = bin.name_of(t) {
+            line = format!("{:8x}: {:<24} {} ; {name}\n", i.addr, bytes, i);
+        }
+    }
+    line
+}
+
+pub struct JsonValue {
+    pub text: String,
+}
+
+pub fn json_disasm(bin: &Binary, prog: &Program) -> String {
+    let mut out = String::new();
+    out.push_str("{\n");
+    out.push_str(&format!(
+        "  \"format\": \"{}\",\n",
+        json_escape(&format_name(bin))
+    ));
+    out.push_str(&format!("  \"base\": \"0x{:x}\",\n", bin.base));
+    out.push_str(&format!("  \"entry\": \"0x{:x}\",\n", bin.entry));
+    out.push_str("  \"functions\": [\n");
+    for (fi, f) in prog.funcs.iter().enumerate() {
+        let name = f
+            .name
+            .clone()
+            .unwrap_or_else(|| format!("sub_{:x}", f.addr));
+        out.push_str(&format!(
+            "    {{\"name\": \"{}\", \"addr\": \"0x{:x}\", \"blocks\": [\n",
+            json_escape(&name),
+            f.addr
+        ));
+        for (bi, b) in f.blocks.values().enumerate() {
+            out.push_str(&format!(
+                "      {{\"addr\": \"0x{:x}\", \"insns\": [\n",
+                b.addr
+            ));
+            for (ii, i) in b.insns.iter().enumerate() {
+                let bytes = bin
+                    .read(i.addr, i.len as usize)
+                    .map(|r| insn_bytes_hex(&r))
+                    .unwrap_or_default();
+                out.push_str(&format!(
+                    "        {{\"addr\": \"0x{:x}\", \"len\": {}, \"bytes\": \"{}\", \"text\": \"{}\"}}{}\n",
+                    i.addr,
+                    i.len,
+                    json_escape(&bytes),
+                    json_escape(&i.to_string()),
+                    if ii + 1 < b.insns.len() { "," } else { "" }
+                ));
+            }
+            out.push_str("      ]");
+            let succs: Vec<String> = b
+                .succs
+                .iter()
+                .map(|(_, t)| format!("\"0x{t:x}\""))
+                .collect();
+            if !b.switch_targets.is_empty() {
+                let targets: Vec<String> = b
+                    .switch_targets
+                    .iter()
+                    .map(|t| format!("\"0x{t:x}\""))
+                    .collect();
+                out.push_str(&format!(
+                    ",\n      \"switch_targets\": [{}]",
+                    targets.join(", ")
+                ));
+            }
+            out.push_str(&format!(
+                ",\n      \"succs\": [{}]\n",
+                succs.join(", ")
+            ));
+            out.push_str(if bi + 1 < f.blocks.len() {
+                "      },\n"
+            } else {
+                "      }\n"
+            });
+        }
+        out.push_str("    ]");
+        out.push_str(if fi + 1 < prog.funcs.len() {
+            ",\n"
+        } else {
+            "\n"
+        });
+    }
+    out.push_str("  ]\n}\n");
+    out
+}
+
+pub fn json_report(report: &crate::deobf::PassReport) -> String {
+    let mut out = String::new();
+    out.push_str("{\n  \"passes\": [\n");
+    for (i, p) in report.passes.iter().enumerate() {
+        out.push_str(&format!(
+            "    {{\"name\": \"{}\", \"notes\": [",
+            json_escape(&p.name)
+        ));
+        for (j, n) in p.notes.iter().enumerate() {
+            out.push_str(&format!("\"{}\"", json_escape(n)));
+            if j + 1 < p.notes.len() {
+                out.push_str(", ");
+            }
+        }
+        out.push_str("]}");
+        if i + 1 < report.passes.len() {
+            out.push(',');
+        }
+        out.push('\n');
+    }
+    out.push_str("  ]\n}\n");
+    out
+}
+
+pub fn format_name(bin: &Binary) -> String {
+    match bin.format {
+        crate::loader::Format::Pe => "pe32+".into(),
+        crate::loader::Format::Elf => "elf64".into(),
+        crate::loader::Format::Raw => "raw".into(),
+    }
+}
+
+pub fn info_text(bin: &Binary) -> String {
+    let mut out = String::new();
+    out.push_str(&format!("format: {}\n", format_name(bin)));
+    out.push_str(&format!("base: 0x{:x}\n", bin.base));
+    out.push_str(&format!("entry: 0x{:x}\n", bin.entry));
+    out.push_str(&format!("sections: {}\n", bin.sections.len()));
+    for s in &bin.sections {
+        out.push_str(&format!(
+            "  {:<10} va=0x{:x} size={:<8} rwx={}{}/{}\n",
+            s.name,
+            s.va,
+            s.vsize,
+            if s.flags.r { "r" } else { "-" },
+            if s.flags.w { "w" } else { "-" },
+            if s.flags.x { "x" } else { "-" },
+        ));
+    }
+    out.push_str(&format!("symbols: {}\n", bin.symbols.len()));
+    for s in bin.symbols.iter().take(64) {
+        out.push_str(&format!(
+            "  0x{:x} {} ({})\n",
+            s.addr,
+            s.name,
+            match s.kind {
+                crate::loader::SymKind::Func => "func",
+                crate::loader::SymKind::Object => "obj",
+                crate::loader::SymKind::Other => "other",
+            }
+        ));
+    }
+    out
+}
+
+pub fn report_text(report: &crate::deobf::PassReport) -> String {
+    let mut out = String::new();
+    for p in &report.passes {
+        out.push_str(&format!("== {} ==\n", p.name));
+        for n in &p.notes {
+            out.push_str(&format!("  {n}\n"));
+        }
+    }
+    out
+}

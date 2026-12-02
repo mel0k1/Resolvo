@@ -290,7 +290,6 @@ impl<'a> Structurer<'a> {
         {
             return None;
         }
-        eprintln!("render_loop header={header:x} blocks={:?}", f_blocks_dbg(self.blocks));
         let loop_primary = match self.loops.get(&header) {
             Some(l) => l.primary_exit,
             None => return None,
@@ -673,19 +672,3 @@ fn prune_unused_labels(lines: Vec<String>) -> Vec<String> {
     out
 }
 
-fn f_blocks_dbg(blocks: &std::collections::BTreeMap<u64, IRBlock>) -> Vec<(u64, &'static str)> {
-    blocks
-        .iter()
-        .map(|(a, b)| {
-            let k = match &b.term {
-                Term::Branch(_, _, _) => "br",
-                Term::Goto(_) => "goto",
-                Term::Switch(_, _, _) => "sw",
-                Term::Ret(_) => "ret",
-                Term::Stop => "stop",
-                Term::Fall(_) => "fall",
-            };
-            (*a, k)
-        })
-        .collect()
-}

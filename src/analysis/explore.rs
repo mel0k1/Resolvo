@@ -139,6 +139,17 @@ fn detect_jump_table(bin: &Binary, mem: &MemOperand, next_addr: u64) -> Option<V
     }
 }
 
+fn resolve_got(bin: &Binary, m: &MemOperand, next: u64) -> Option<u64> {
+    if m.base.map(|b| b.slot == crate::core::RIP_SLOT).unwrap_or(false) && m.index.is_none() {
+        let va = (next as i64).wrapping_add(m.disp) as u64;
+        let t = bin.read_u64(va)?;
+        if bin.is_exec(t) {
+            return Some(t);
+        }
+    }
+    None
+}
+
 fn is_conditional(kind: &InsnKind) -> bool {
     matches!(
         kind,
@@ -266,6 +277,19 @@ fn explore_function(
                     queued.insert(next);
                     leaders.push(next);
                     break;
+                }
+                InsnKind::Call => {
+                    if let Some(Operand::Mem(m)) = insn.ops.first() {
+                        if let Some(t) = resolve_got(bin, m, next) {
+                            let mut fixed = insn.clone();
+                            fixed.ops = vec![Operand::Imm(t as i64)];
+                            cache.insert(p, fixed.clone());
+                            if let Some(last) = block.insns.last_mut() {
+                                *last = fixed;
+                            }
+                        }
+                    }
+                    p = next;
                 }
                 k if stops_flow(k) => {
                     break;

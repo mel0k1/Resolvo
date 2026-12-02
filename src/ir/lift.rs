@@ -1188,7 +1188,7 @@ mod tests {
     fn mov_imm_is_sized() {
         let base = 0x4000u64;
         let code = [
-            0xb8, 0xff, 0xff, 0xff, 0xff, // mov eax, 0xffffffff
+            0xb8, 0xff, 0xff, 0xff, 0xff,
             0xc3,
         ];
         let f = lift_code(&code, base);
@@ -1206,9 +1206,9 @@ mod tests {
     fn push_pop_sequence() {
         let base = 0x5000u64;
         let code = [
-            0x55, // push rbp
-            0x48, 0x89, 0xe5, // mov rbp, rsp
-            0x5d, // pop rbp
+            0x55,
+            0x48, 0x89, 0xe5,
+            0x5d,
             0xc3,
         ];
         let f = lift_code(&code, base);
@@ -1227,7 +1227,7 @@ mod tests {
     fn rip_relative_resolves_to_imm() {
         let base = 0x6000u64;
         let code = [
-            0x48, 0x8b, 0x05, 0x07, 0x00, 0x00, 0x00, // mov rax, [rip+7]
+            0x48, 0x8b, 0x05, 0x07, 0x00, 0x00, 0x00,
             0xc3,
         ];
         let f = lift_code(&code, base);

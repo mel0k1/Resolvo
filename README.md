@@ -10,7 +10,7 @@ The whole tool is written in Rust with zero third-party dependencies: no crate p
 
 - Input formats: PE32+ (`.exe` / `.dll`), ELF64 (executables and shared objects), raw files with an explicit base address
 - Built-in x86-64 decoder: legacy and REX prefixes, ModRM/SIB addressing, RIP-relative operands, the common integer ISA (moves, ALU, shifts, multiplies, divides, stack ops, branches, calls, setcc/cmovcc, bit tests, string instructions, `endbr64`), unknown opcodes never abort analysis
-- Function discovery from the entry point, symbol tables, exports and call targets; indirect jumps are either resolved through jump-table detection or reported
+- Function discovery from the entry point, symbol tables, exports and call targets; PLT/GOT indirect calls and jumps are resolved through the GOT, indirect jumps through jump-table detection
 - IR with exact sub-register semantics (writes to `eax` clear the upper half of `rax`, writes to `al` merge into it) and symbolic flag registers; a refinement pass turns `cmp`/`test` plus `jcc` sequences into real C conditions
 - Dataflow analyses: constant propagation and folding, copy propagation, dead code elimination, algebraic simplification (including a set of mixed boolean-arithmetic identities used by obfuscators)
 - Control flow structuring: if/else chains, while and do-while loops, switch over jump tables, gotos only as a last resort, always complete output
@@ -40,8 +40,8 @@ resolvo disasm <file> --base <addr>
 - `info` prints format, architecture, image base, entry point, sections and symbols.
 - `disasm` prints decoded instructions for discovered functions; `--start`/`--len` disassemble an explicit byte window instead; `--base` sets the load address for raw files.
 - `decomp` prints pseudo-C for every discovered function (or one function via `--func`). Deobfuscation passes run first unless `--raw` is given.
-- `deobf` prints the report of every applied pass; `--asm` shows the transformed assembly, `--json` gives the machine-readable report.
-- `all` runs the full pipeline and writes `report.txt`, `disasm.txt` and `decomp.c` into the output directory.
+- `deobf` prints the report of every applied pass; `--asm` shows the assembly listing next to it, `--json` gives the machine-readable report.
+- `all` runs the full pipeline and writes `info.txt`, `disasm.txt`, `disasm.json`, `decomp.c` and `deobf.txt` into the output directory.
 
 ## How it works
 
@@ -63,7 +63,7 @@ resolvo disasm <file> --base <addr>
 | `constprop` | constants hidden behind copies and arithmetic chains |
 | `threads` | redundant jumps and empty single-successor blocks |
 | `unflat` | state-machine dispatchers replaced by real edges between case blocks |
-| `strings` | single-byte XOR-encoded strings in data sections and stack-constructed strings |
+| `strings` | single-byte XOR-encoded strings in data sections and stack-constructed strings, scored and ranked to keep the report readable |
 
 ## Limitations
 
