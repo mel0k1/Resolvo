@@ -193,6 +193,8 @@ pub enum InsnKind {
     Cpuid,
     Rdtsc,
     Fence,
+    Clc,
+    Stc,
     Mov,
     Movzx,
     Movsx,
@@ -268,6 +270,8 @@ impl InsnKind {
             InsnKind::Cpuid => "cpuid".into(),
             InsnKind::Rdtsc => "rdtsc".into(),
             InsnKind::Fence => "lfence".into(),
+            InsnKind::Clc => "clc".into(),
+            InsnKind::Stc => "stc".into(),
             InsnKind::Mov => "mov".into(),
             InsnKind::Movzx => "movzx".into(),
             InsnKind::Movsx => "movsx".into(),
@@ -379,6 +383,16 @@ impl Insn {
     }
 }
 
+pub fn size_word(size: u8) -> &'static str {
+    match size {
+        1 => "byte",
+        2 => "word",
+        4 => "dword",
+        8 => "qword",
+        _ => "",
+    }
+}
+
 pub fn size_prefix(size: u8) -> &'static str {
     match size {
         1 => "byte ptr",
@@ -410,7 +424,7 @@ impl fmt::Display for MemOperand {
                 parts.push(format!("{}*{}", i.name(), self.scale));
             }
         }
-        if self.disp != 0 || parts.is_empty() {
+        if self.disp != 0 || parts.is_empty() || self.base == Some(Reg::rip()) {
             parts.push(hex_i(self.disp));
         }
         let body = parts.join(" + ").replace(" + -", " - ");
@@ -436,12 +450,18 @@ impl fmt::Display for Insn {
         } else if self.rep {
             m = format!("rep {}", m);
         }
-        let opstr = self
-            .ops
-            .iter()
-            .map(|o| o.to_string())
-            .collect::<Vec<_>>()
-            .join(", ");
+        let ops = if matches!(
+            self.kind,
+            InsnKind::Movs | InsnKind::Stos | InsnKind::Lods | InsnKind::Cmps | InsnKind::Scas
+        ) {
+            match self.ops.first() {
+                Some(Operand::Imm(sz)) => vec![format!("{} ptr 0x{}", size_word(*sz as u8), sz)],
+                _ => self.ops.iter().map(|o| o.to_string()).collect::<Vec<_>>(),
+            }
+        } else {
+            self.ops.iter().map(|o| o.to_string()).collect::<Vec<_>>()
+        };
+        let opstr = ops.join(", ");
         if opstr.is_empty() {
             write!(f, "{m}")
         } else {
