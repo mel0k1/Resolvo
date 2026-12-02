@@ -1,0 +1,20 @@
+[package]
+name = "resolvo"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.74"
+license = "Apache-2.0"
+description = "Disassembler, decompiler and deobfuscator for x86-64 binaries"
+repository = "https://github.com/mel0k1/Resolvo"
+readme = "README.md"
+keywords = ["disassembler", "decompiler", "deobfuscator", "reverse-engineering", "x86-64"]
+categories = ["command-line-utilities", "emulators"]
+
+[[bin]]
+name = "resolvo"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = true
+panic = "abort"

@@ -1,0 +1,86 @@
+# Resolvo
+
+Static analysis tool for x86-64 binaries: disassembler, decompiler and deobfuscator in one CLI.
+
+Resolvo reads PE32+ and ELF64 images as well as flat raw files, decodes machine code with a built-in x86-64 decoder, discovers functions and their control flow graphs by recursive descent, lifts instructions into an intermediate representation with exact sub-register semantics and symbolic flags, and emits pseudo-C. Deobfuscation passes run on the CFG and IR before code generation, so the decompiler prints the cleaned-up program rather than the obfuscated one.
+
+The whole tool is written in Rust with zero third-party dependencies: no crate pulls in a decoder, an IR builder or a printer, everything is implemented in this repository and covered by tests.
+
+## Features
+
+- Input formats: PE32+ (`.exe` / `.dll`), ELF64 (executables and shared objects), raw files with an explicit base address
+- Built-in x86-64 decoder: legacy and REX prefixes, ModRM/SIB addressing, RIP-relative operands, the common integer ISA (moves, ALU, shifts, multiplies, divides, stack ops, branches, calls, setcc/cmovcc, bit tests, string instructions, `endbr64`), unknown opcodes never abort analysis
+- Function discovery from the entry point, symbol tables, exports and call targets; indirect jumps are either resolved through jump-table detection or reported
+- IR with exact sub-register semantics (writes to `eax` clear the upper half of `rax`, writes to `al` merge into it) and symbolic flag registers; a refinement pass turns `cmp`/`test` plus `jcc` sequences into real C conditions
+- Dataflow analyses: constant propagation and folding, copy propagation, dead code elimination, algebraic simplification (including a set of mixed boolean-arithmetic identities used by obfuscators)
+- Control flow structuring: if/else chains, while and do-while loops, switch over jump tables, gotos only as a last resort, always complete output
+- Light type recovery: argument and return types from register usage, integer widths from instruction sizes, signedness from signed operations and comparisons, pointers from address computations
+- Deobfuscation passes: junk and dead-code removal, opaque predicate folding, jump threading, control-flow unflattening (state-machine dispatchers), single-byte XOR string decoding, stack string recovery
+- Output: Intel-syntax assembly with addresses and raw bytes, pseudo-C, JSON for scripting
+
+## Build
+
+```sh
+cargo build --release
+```
+
+A stable Rust toolchain (1.74 or newer) is the only requirement. The build is offline and deterministic because there are no dependencies to download.
+
+## Usage
+
+```
+resolvo info   <file>
+resolvo disasm <file> [--start <addr>] [--len <bytes>] [--json]
+resolvo decomp <file> [--func <name|addr>] [--raw]
+resolvo deobf  <file> [--passes <a,b,c>] [--asm] [--json]
+resolvo all    <file> [--out <dir>]
+resolvo disasm <file> --base <addr>
+```
+
+- `info` prints format, architecture, image base, entry point, sections and symbols.
+- `disasm` prints decoded instructions for discovered functions; `--start`/`--len` disassemble an explicit byte window instead; `--base` sets the load address for raw files.
+- `decomp` prints pseudo-C for every discovered function (or one function via `--func`). Deobfuscation passes run first unless `--raw` is given.
+- `deobf` prints the report of every applied pass; `--asm` shows the transformed assembly, `--json` gives the machine-readable report.
+- `all` runs the full pipeline and writes `report.txt`, `disasm.txt` and `decomp.c` into the output directory.
+
+## How it works
+
+1. **Loader** parses the container (PE32+ / ELF64 / raw) and exposes sections, the entry point and symbols.
+2. **Decoder** turns bytes into instructions; it never crashes on unknown bytes and resynchronizes after them.
+3. **Explorer** builds functions and basic blocks by recursive descent and collects call targets.
+4. **Lifter** converts instructions into IR statements: register writes, memory stores, branches, calls, with flags represented symbolically.
+5. **Analyses** propagate constants, fold them, remove dead code and simplify algebraic idioms.
+6. **Deobfuscator** runs its passes on the CFG and IR: junk removal, opaque predicate folding, unflattening, string recovery.
+7. **Structurer** classifies regions into if/else, loops and switches, falling back to gotos.
+8. **Printer** emits assembly, pseudo-C or JSON.
+
+## Deobfuscation passes
+
+| Pass | What it removes |
+| --- | --- |
+| `junk` | NOP sleds, `endbr64` noise, unreachable blocks, dead register writes |
+| `opaque` | branches on constant or provably-fixed conditions, `cmp reg, reg`-style idioms |
+| `constprop` | constants hidden behind copies and arithmetic chains |
+| `threads` | redundant jumps and empty single-successor blocks |
+| `unflat` | state-machine dispatchers replaced by real edges between case blocks |
+| `strings` | single-byte XOR-encoded strings in data sections and stack-constructed strings |
+
+## Limitations
+
+- x86-64 only; no AVX, no privileged instructions, no 16/32-bit address modes.
+- Floating point and full SSE are decoded as opaque data movements; no FP IR.
+- Indirect calls and data-driven control flow are resolved heuristically, not symbolically.
+- Structuring falls back to gotos on irreducible graphs; output is correct, not always pretty.
+- No emulator: deobfuscation is static only.
+
+## Development
+
+```sh
+cargo test
+```
+
+Unit tests cover the decoder against hand-assembled encodings, the loaders against minimal crafted images, the lifter against sub-register and flag semantics, and the structurer against CFG patterns. Integration tests run the whole pipeline on bytes assembled in code.
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE).
