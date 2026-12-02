@@ -151,7 +151,7 @@ pub fn json_disasm(bin: &Binary, prog: &Program) -> String {
                 "      }\n"
             });
         }
-        out.push_str("    ]");
+        out.push_str("    ]}");
         out.push_str(if fi + 1 < prog.funcs.len() {
             ",\n"
         } else {
