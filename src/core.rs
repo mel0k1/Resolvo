@@ -30,7 +30,7 @@ impl Reg {
     }
 
     pub fn flag(id: u8) -> Reg {
-        Reg { slot: id, size: 8, offset: 0 }
+        Reg { slot: id, size: 1, offset: 0 }
     }
 
     pub fn is_flag(self) -> bool {
@@ -61,6 +61,13 @@ pub fn reg_name(slot: u8, size: u8, offset: u8) -> &'static str {
     ];
     const N8H: [&str; 4] = ["ah", "ch", "dh", "bh"];
     const NF: [&str; 6] = ["cf", "zf", "sf", "of", "pf", "af"];
+    const NT: [&str; 16] = [
+        "t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9", "t10", "t11", "t12", "t13",
+        "t14", "t15",
+    ];
+    if slot >= 40 {
+        return NT[(slot - 40) as usize];
+    }
     if slot >= FLAG_BASE {
         return NF[(slot - FLAG_BASE) as usize];
     }
