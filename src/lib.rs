@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod analysis;
 pub mod arch;
 pub mod core;
 pub mod loader;
