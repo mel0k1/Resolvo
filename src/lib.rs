@@ -1,1 +1,6 @@
+#![forbid(unsafe_code)]
+
+pub mod core;
+pub mod loader;
+
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
