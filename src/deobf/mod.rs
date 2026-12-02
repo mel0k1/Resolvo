@@ -4,6 +4,9 @@ use crate::ir::*;
 use crate::loader::Binary;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+#[cfg(feature = "emul")]
+pub mod emul;
+
 #[derive(Default, Clone)]
 pub struct PassReport {
     pub passes: Vec<PassSummary>,
@@ -15,6 +18,9 @@ pub struct PassSummary {
     pub notes: Vec<String>,
 }
 
+#[cfg(feature = "emul")]
+pub const ALL_PASSES: [&str; 7] = ["junk", "emul", "opaque", "constprop", "threads", "unflat", "strings"];
+#[cfg(not(feature = "emul"))]
 pub const ALL_PASSES: [&str; 6] = ["junk", "opaque", "constprop", "threads", "unflat", "strings"];
 
 pub fn parse_passes(spec: Option<&str>) -> Vec<String> {
@@ -28,9 +34,41 @@ pub fn parse_passes(spec: Option<&str>) -> Vec<String> {
     }
 }
 
-pub fn run_on_program(bin: &Binary, prog: &Program, passes: &[String]) -> (Vec<IRFunction>, PassReport) {
+pub struct FuncDiff {
+    pub addr: u64,
+    pub name: Option<String>,
+    pub blocks_before: usize,
+    pub blocks_after: usize,
+    pub stmts_before: usize,
+    pub stmts_after: usize,
+    pub branches_before: usize,
+    pub branches_after: usize,
+}
+
+fn func_stats(f: &IRFunction) -> (usize, usize, usize) {
+    let blocks = f.blocks.len();
+    let mut stmts = 0usize;
+    let mut branches = 0usize;
+    for b in f.blocks.values() {
+        stmts += b.stmts.len();
+        if matches!(b.term, Term::Branch(_, _, _)) {
+            branches += 1;
+        }
+    }
+    (blocks, stmts, branches)
+}
+
+pub fn run_on_program(
+    bin: &Binary,
+    prog: &Program,
+    passes: &[String],
+) -> (Vec<IRFunction>, PassReport, Vec<FuncDiff>) {
     let mut report = PassReport::default();
     let mut funcs: Vec<IRFunction> = prog.funcs.iter().map(crate::ir::lift_function).collect();
+    let before: Vec<(u64, usize, usize, usize)> = funcs
+        .iter()
+        .map(|f| (f.addr, func_stats(f).0, func_stats(f).1, func_stats(f).2))
+        .collect();
     for f in &mut funcs {
         f.has_ret = crate::decomp::types::signature(f).ret;
     }
@@ -38,6 +76,10 @@ pub fn run_on_program(bin: &Binary, prog: &Program, passes: &[String]) -> (Vec<I
         let mut notes = Vec::new();
         match name.as_str() {
             "junk" => junk_pass(&mut funcs, &mut notes),
+            #[cfg(feature = "emul")]
+            "emul" => crate::deobf::emul::emul_pass(bin, prog, &mut funcs, &mut notes),
+            #[cfg(not(feature = "emul"))]
+            "emul" => notes.push("emul needs a build with --features emul".to_string()),
             "opaque" => opaque_pass(&mut funcs, &mut notes),
             "constprop" => constprop_pass(&mut funcs, &mut notes),
             "threads" => threads_pass(&mut funcs, &mut notes),
@@ -50,7 +92,25 @@ pub fn run_on_program(bin: &Binary, prog: &Program, passes: &[String]) -> (Vec<I
             notes,
         });
     }
-    (funcs, report)
+    let mut diffs = Vec::new();
+    for f in &funcs {
+        if let Some(&(a, bl, st, br)) = before.iter().find(|(a, _, _, _)| *a == f.addr) {
+            let (abl, ast, abr) = func_stats(f);
+            if abl != bl || ast != st || abr != br {
+                diffs.push(FuncDiff {
+                    addr: f.addr,
+                    name: f.name.clone(),
+                    blocks_before: bl,
+                    blocks_after: abl,
+                    stmts_before: st,
+                    stmts_after: ast,
+                    branches_before: br,
+                    branches_after: abr,
+                });
+            }
+        }
+    }
+    (funcs, report, diffs)
 }
 
 fn junk_pass(funcs: &mut Vec<IRFunction>, notes: &mut Vec<String>) {
@@ -612,7 +672,8 @@ mod tests {
     #[test]
     fn parse_passes_default_and_filter() {
         let all = parse_passes(None);
-        assert_eq!(all.len(), 6);
+        assert_eq!(all.len(), ALL_PASSES.len());
+        assert!(all.contains(&"junk".to_string()));
         let sel = parse_passes(Some("junk, strings"));
         assert_eq!(sel, vec!["junk".to_string(), "strings".to_string()]);
         let bad = parse_passes(Some("bogus"));

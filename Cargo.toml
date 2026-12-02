@@ -14,6 +14,11 @@ categories = ["command-line-utilities", "emulators"]
 goblin = "0.9"
 iced-x86 = "1.21"
 petgraph = "0.6"
+unicorn-engine = { version = "2", optional = true }
+
+[features]
+default = []
+emul = ["dep:unicorn-engine"]
 
 [[bin]]
 name = "resolvo"

@@ -253,3 +253,28 @@ pub fn report_text(report: &crate::deobf::PassReport) -> String {
     }
     out
 }
+
+pub fn diff_text(diffs: &[crate::deobf::FuncDiff]) -> String {
+    if diffs.is_empty() {
+        return "diff: no functions changed by passes\n".to_string();
+    }
+    let mut s = String::from("diff: functions changed by passes\n");
+    s.push_str("  function          blocks      stmts     branches\n");
+    for d in diffs {
+        let name = d
+            .name
+            .clone()
+            .unwrap_or_else(|| format!("sub_{:x}", d.addr));
+        s.push_str(&format!(
+            "  {:<16} {:>4}->{:<4} {:>5}->{:<5} {:>4}->{:<4}\n",
+            name,
+            d.blocks_before,
+            d.blocks_after,
+            d.stmts_before,
+            d.stmts_after,
+            d.branches_before,
+            d.branches_after
+        ));
+    }
+    s
+}

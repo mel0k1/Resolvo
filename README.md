@@ -4,7 +4,7 @@ Static analysis tool for x86-64 binaries: disassembler, decompiler and deobfusca
 
 Resolvo reads PE32+ and ELF64 images as well as flat raw files, decodes machine code with a built-in x86-64 decoder, discovers functions and their control flow graphs by recursive descent, lifts instructions into an intermediate representation with exact sub-register semantics and symbolic flags, and emits pseudo-C. Deobfuscation passes run on the CFG and IR before code generation, so the decompiler prints the cleaned-up program rather than the obfuscated one.
 
-The analysis core (IR, lifter, dataflow, structurer, deobfuscator) is implemented in this repository and covered by tests. Three crates are used where they are stronger than anything hand-rolled: `goblin` for robust PE/ELF parsing with symbol and import recovery, `iced-x86` for complete Intel-syntax disassembly listings, and `petgraph` for dominator computations in the structurer.
+The analysis core (IR, lifter, dataflow, structurer, deobfuscator) is implemented in this repository and covered by tests. Three crates are used where they are stronger than anything hand-rolled: `goblin` for robust PE/ELF parsing with symbol and import recovery, `iced-x86` for complete Intel-syntax disassembly listings, and `petgraph` for dominator computations in the structurer. An optional fourth, `unicorn-engine`, is behind the `emul` feature and adds an emulation pass: blocks without calls are emulated in the unicorn VM and conditional branches that always resolve the same way are folded into direct gotos, which strips opaque predicates that survive constant folding.
 
 ## Features
 
@@ -24,7 +24,7 @@ The analysis core (IR, lifter, dataflow, structurer, deobfuscator) is implemente
 cargo build --release
 ```
 
-A stable Rust toolchain (1.74 or newer) is the only requirement.
+A stable Rust toolchain (1.74 or newer) is the only requirement. The default build has no external requirements; the `emul` feature additionally needs `cmake`, `libclang` and a C toolchain because it builds the unicorn VM.
 
 ## Usage
 
@@ -71,7 +71,7 @@ resolvo disasm <file> --base <addr>
 - Floating point and full SSE are decoded as opaque data movements; no FP IR.
 - Indirect calls and data-driven control flow are resolved heuristically, not symbolically.
 - Structuring falls back to gotos on irreducible graphs; output is correct, not always pretty.
-- No emulator: deobfuscation is static only.
+- No emulator in the default build: deobfuscation is static only; the optional `emul` feature folds deterministic branches through the unicorn VM, one call-free block at a time.
 
 ## Development
 

@@ -16,6 +16,7 @@ fn usage() -> String {
      --func <name|addr>   decompile a single function\n  \
      --raw                skip deobfuscation passes in decomp\n  \
      --passes <a,b,c>     select deobfuscator passes\n  \
+     --diff               show per-function CFG/stmt changes from passes\n  \
      --asm                show assembly alongside the deobf report\n  \
      --json               machine-readable output\n  \
      --out <dir>          output directory for all\n\n\
@@ -36,7 +37,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         let a = &args[i];
         if a.starts_with("--") {
             let name = a.trim_start_matches('-').to_string();
-            if name == "json" || name == "raw" || name == "asm" {
+            if name == "json" || name == "raw" || name == "asm" || name == "diff" {
                 flags.insert(name, String::new());
                 i += 1;
             } else if i + 1 < args.len() {
@@ -182,12 +183,15 @@ fn resolve_func(funcs: &[resolvo::ir::IRFunction], spec: &str) -> Option<u64> {
 fn run_deobf(bin: &Binary, flags: &BTreeMap<String, String>) {
     let prog = explore_or_exit(bin);
     let passes = deobf::parse_passes(flags.get("passes").map(|s| s.as_str()));
-    let (_funcs, report) = deobf::run_on_program(bin, &prog, &passes);
+    let (_funcs, report, diffs) = deobf::run_on_program(bin, &prog, &passes);
     if flags.contains_key("json") {
         out(&output::json_report(&report));
         return;
     }
     out(&output::report_text(&report));
+    if flags.contains_key("diff") {
+        out(&output::diff_text(&diffs));
+    }
     if flags.contains_key("asm") {
         out(&output::asm_listing(bin, &prog));
     }
@@ -201,7 +205,7 @@ fn run_all(bin: &Binary, flags: &BTreeMap<String, String>) {
     }
     let prog = explore_or_exit(bin);
     let passes = deobf::parse_passes(None);
-    let (mut funcs, report) = deobf::run_on_program(bin, &prog, &passes);
+    let (mut funcs, report, _diffs) = deobf::run_on_program(bin, &prog, &passes);
     std::fs::write(
         format!("{out_dir}/info.txt"),
         output::info_text(bin),
