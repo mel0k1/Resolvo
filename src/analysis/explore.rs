@@ -142,6 +142,9 @@ fn detect_jump_table(bin: &Binary, mem: &MemOperand, next_addr: u64) -> Option<V
 fn resolve_got(bin: &Binary, m: &MemOperand, next: u64) -> Option<u64> {
     if m.base.map(|b| b.slot == crate::core::RIP_SLOT).unwrap_or(false) && m.index.is_none() {
         let va = (next as i64).wrapping_add(m.disp) as u64;
+        if bin.symbol_at(va).is_some() {
+            return Some(va);
+        }
         let t = bin.read_u64(va)?;
         if bin.is_exec(t) {
             return Some(t);
@@ -318,7 +321,7 @@ pub fn explore(bin: &Binary) -> Program {
     let mut done: HashSet<u64> = HashSet::new();
     let mut funcs = Vec::new();
     while let Some((addr, name)) = work.pop_front() {
-        if done.contains(&addr) {
+        if done.contains(&addr) || !bin.is_exec(addr) {
             continue;
         }
         done.insert(addr);

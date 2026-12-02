@@ -113,10 +113,14 @@ fn run_disasm(bin: &Binary, flags: &BTreeMap<String, String>) {
             if data.is_empty() {
                 break;
             }
-            let insn = resolvo::arch::decode(&data, va);
-            let bytes = insn_bytes(&bin, &insn);
-            out(&format!("{:8x}: {:<24} {}\n", insn.addr, bytes, insn));
-            off += insn.len as u64;
+            let text = output::iced_text(va, &data);
+            let ilen = iced_len(va, &data);
+            let bytes = bin
+                .read(va, ilen)
+                .map(|b| resolvo::core::insn_bytes_hex(&b))
+                .unwrap_or_default();
+            out(&format!("{:8x}: {:<24} {}\n", va, bytes, text));
+            off += ilen as u64;
         }
         return;
     }
@@ -128,11 +132,12 @@ fn run_disasm(bin: &Binary, flags: &BTreeMap<String, String>) {
     }
 }
 
-fn insn_bytes(bin: &Binary, insn: &resolvo::core::Insn) -> String {
-    bin.read(insn.addr, insn.len as usize)
-        .map(|b| resolvo::core::insn_bytes_hex(&b))
-        .unwrap_or_default()
+fn iced_len(addr: u64, bytes: &[u8]) -> usize {
+    use iced_x86::{Decoder, DecoderOptions};
+    let mut decoder = Decoder::with_ip(64, bytes, addr, DecoderOptions::NONE);
+    decoder.decode().len()
 }
+
 
 fn run_decomp(bin: &Binary, flags: &BTreeMap<String, String>) {
     let prog = explore_or_exit(bin);

@@ -64,108 +64,107 @@ fn rpo(blocks: &BTreeMap<u64, IRBlock>, entry: u64, reach: &HashSet<u64>) -> Vec
     post
 }
 
-fn compute_doms(
-    order: &[u64],
-    entry: u64,
-    preds: &HashMap<u64, Vec<u64>>,
-) -> HashMap<u64, HashSet<u64>> {
-    let mut doms: HashMap<u64, HashSet<u64>> = HashMap::new();
-    let all: HashSet<u64> = order.iter().copied().collect();
-    for &n in order {
-        if n == entry {
-            doms.insert(n, HashSet::from([entry]));
-        } else {
-            doms.insert(n, all.clone());
-        }
-    }
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for &n in order {
-            if n == entry {
-                continue;
-            }
-            let mut acc: Option<HashSet<u64>> = None;
-            for p in preds.get(&n).unwrap_or(&Vec::new()) {
-                if let Some(pd) = doms.get(p) {
-                    acc = Some(match acc {
-                        None => pd.clone(),
-                        Some(a) => a.intersection(pd).copied().collect(),
-                    });
-                }
-            }
-            let mut set = acc.unwrap_or_default();
-            set.insert(n);
-            if doms.get(&n) != Some(&set) {
-                doms.insert(n, set);
-                changed = true;
-            }
-        }
-    }
-    doms
+use petgraph::algo::dominators::simple_fast;
+use petgraph::graph::{DiGraph, NodeIndex};
+
+const PDOM_EXIT: u64 = u64::MAX;
+
+struct DomTree {
+    idom: HashMap<u64, u64>,
 }
 
-fn compute_pdoms(
+impl DomTree {
+    fn chain(&self, mut a: u64, out: &mut HashSet<u64>) {
+        out.insert(a);
+        while let Some(p) = self.idom.get(&a) {
+            out.insert(*p);
+            a = *p;
+        }
+    }
+
+    fn dominates(&self, h: u64, t: u64) -> bool {
+        let mut cur = t;
+        loop {
+            if cur == h {
+                return true;
+            }
+            match self.idom.get(&cur) {
+                Some(p) => cur = *p,
+                None => return false,
+            }
+        }
+    }
+}
+
+fn collect_doms(g: &DiGraph<u64, ()>, root: NodeIndex) -> DomTree {
+    let doms = simple_fast(g, root);
+    let mut idom = HashMap::new();
+    for node in g.node_indices() {
+        if node == root {
+            continue;
+        }
+        if let Some(parent) = doms.immediate_dominator(node) {
+            idom.insert(g[node], g[parent]);
+        }
+    }
+    DomTree { idom }
+}
+
+fn build_doms(
+    order: &[u64],
+    entry: u64,
+    reach: &HashSet<u64>,
+    succs: &HashMap<u64, Vec<u64>>,
+) -> DomTree {
+    let mut g = DiGraph::new();
+    let mut idx: HashMap<u64, NodeIndex> = HashMap::new();
+    for &a in order {
+        if reach.contains(&a) {
+            idx.insert(a, g.add_node(a));
+        }
+    }
+    for (&a, ss) in succs {
+        if let Some(&ai) = idx.get(&a) {
+            for s in ss {
+                if let Some(&si) = idx.get(s) {
+                    g.add_edge(ai, si, ());
+                }
+            }
+        }
+    }
+    let root = idx[&entry];
+    collect_doms(&g, root)
+}
+
+fn build_pdoms(
+    order: &[u64],
     exits: &[u64],
     succs: &HashMap<u64, Vec<u64>>,
     reach: &HashSet<u64>,
-) -> HashMap<u64, HashSet<u64>> {
-    let mut rp: Vec<u64> = Vec::new();
-    let mut seen = HashSet::new();
-    let mut work: Vec<u64> = exits.to_vec();
-    while let Some(a) = work.pop() {
-        if !seen.insert(a) {
-            continue;
-        }
-        rp.push(a);
-        for (p, ss) in succs {
-            if ss.contains(&a) && reach.contains(p) {
-                work.push(*p);
-            }
+) -> DomTree {
+    let mut g = DiGraph::new();
+    let mut idx: HashMap<u64, NodeIndex> = HashMap::new();
+    for &a in order {
+        if reach.contains(&a) {
+            idx.insert(a, g.add_node(a));
         }
     }
-    rp.reverse();
-    let all: HashSet<u64> = rp.iter().copied().collect();
-    let mut pdoms: HashMap<u64, HashSet<u64>> = HashMap::new();
-    for &n in &rp {
-        if exits.contains(&n) {
-            pdoms.insert(n, HashSet::from([n]));
-        } else {
-            pdoms.insert(n, all.clone());
-        }
-    }
-    let mut preds: HashMap<u64, Vec<u64>> = HashMap::new();
-    for (&n, ss) in succs {
-        for s in ss {
-            preds.entry(*s).or_default().push(n);
-        }
-    }
-    let _ = preds;
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for &n in &rp {
-            if exits.contains(&n) {
-                continue;
-            }
-            let mut acc: Option<HashSet<u64>> = None;
-            for s in succs.get(&n).unwrap_or(&Vec::new()) {
-                if let Some(pd) = pdoms.get(s) {
-                    acc = Some(match acc {
-                        None => pd.clone(),
-                        Some(a) => a.intersection(pd).copied().collect(),
-                    });
+    let exit_node = g.add_node(PDOM_EXIT);
+    for (&a, ss) in succs {
+        if let Some(&ai) = idx.get(&a) {
+            for s in ss {
+                if let Some(&si) = idx.get(s) {
+                    g.add_edge(si, ai, ());
                 }
             }
-            let mut set = acc.unwrap_or_default();
-            set.insert(n);
-            if pdoms.get(&n) != Some(&set) {
-                pdoms.insert(n, set);
-                changed = true;
-            }
         }
     }
-    pdoms
+    for e in exits {
+        if let Some(&ei) = idx.get(e) {
+            g.add_edge(exit_node, ei, ());
+        }
+    }
+    collect_doms(&g, exit_node)
 }
 
 struct LoopInfo {
@@ -176,7 +175,7 @@ struct LoopInfo {
 fn find_loops(
     blocks: &BTreeMap<u64, IRBlock>,
     reach: &HashSet<u64>,
-    doms: &HashMap<u64, HashSet<u64>>,
+    doms: &DomTree,
 ) -> HashMap<u64, LoopInfo> {
     let mut headers: HashMap<u64, HashSet<u64>> = HashMap::new();
     for (&a, b) in blocks {
@@ -184,7 +183,7 @@ fn find_loops(
             continue;
         }
         for t in successors_of(b) {
-            if doms.get(&a).map(|d| d.contains(&t)).unwrap_or(false) {
+            if doms.dominates(t, a) {
                 headers.entry(t).or_default().insert(a);
             }
         }
@@ -229,19 +228,19 @@ fn find_loops(
     out
 }
 
-fn ncpd(pdoms: &HashMap<u64, HashSet<u64>>, a: u64, b: u64) -> Option<u64> {
-    let pa = pdoms.get(&a)?;
-    let pb = pdoms.get(&b)?;
-    let mut best: Option<u64> = None;
-    let mut best_size = usize::MAX;
-    for c in pa.intersection(pb) {
-        let size = pdoms.get(c).map(|s| s.len()).unwrap_or(usize::MAX);
-        if size < best_size {
-            best_size = size;
-            best = Some(*c);
+fn ncpd(pdoms: &DomTree, a: u64, b: u64) -> Option<u64> {
+    let mut chain_a = HashSet::new();
+    pdoms.chain(a, &mut chain_a);
+    let mut cur = b;
+    loop {
+        if chain_a.contains(&cur) {
+            return Some(cur);
+        }
+        match pdoms.idom.get(&cur) {
+            Some(p) => cur = *p,
+            None => return None,
         }
     }
-    best
 }
 
 enum LoopCtx<'a> {
@@ -256,7 +255,7 @@ enum LoopCtx<'a> {
 pub struct Structurer<'a> {
     blocks: &'a BTreeMap<u64, IRBlock>,
     loops: HashMap<u64, LoopInfo>,
-    pdoms: HashMap<u64, HashSet<u64>>,
+    pdoms: DomTree,
     emitted: HashSet<u64>,
     labels: HashSet<u64>,
     names: &'a HashMap<u64, String>,
@@ -603,14 +602,14 @@ pub fn structure_with_names(
             preds.entry(s).or_default().push(a);
         }
     }
-    let doms = compute_doms(&order, entry, &preds);
+    let doms = build_doms(&order, entry, &reach, &succs);
     let exits: Vec<u64> = f
         .blocks
         .iter()
         .filter(|(a, b)| reach.contains(a) && successors_of(b).is_empty())
         .map(|(a, _)| *a)
         .collect();
-    let pdoms = compute_pdoms(&exits, &succs, &reach);
+    let pdoms = build_pdoms(&order, &exits, &succs, &reach);
     let loops = find_loops(&f.blocks, &reach, &doms);
     let mut st = Structurer {
         blocks: &f.blocks,

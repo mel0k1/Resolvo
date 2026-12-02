@@ -10,6 +10,11 @@ readme = "README.md"
 keywords = ["disassembler", "decompiler", "deobfuscator", "reverse-engineering", "x86-64"]
 categories = ["command-line-utilities", "emulators"]
 
+[dependencies]
+goblin = "0.9"
+iced-x86 = "1.21"
+petgraph = "0.6"
+
 [[bin]]
 name = "resolvo"
 path = "src/main.rs"

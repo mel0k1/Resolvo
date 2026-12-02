@@ -1,5 +1,7 @@
 pub mod elf;
+pub mod elf_legacy;
 pub mod pe;
+pub mod pe_legacy;
 pub mod raw;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -30,6 +32,7 @@ pub enum SymKind {
     Func,
     Object,
     Other,
+    Import,
 }
 
 #[derive(Clone, Debug)]
@@ -57,9 +60,9 @@ impl Binary {
 
     pub fn from_bytes(data: &[u8], raw_base: u64) -> Result<Binary, String> {
         if data.len() >= 2 && &data[0..2] == b"MZ" {
-            pe::parse(data)
+            pe::parse(data).or_else(|_| pe_legacy::parse(data))
         } else if data.len() >= 4 && &data[0..4] == b"\x7fELF" {
-            elf::parse(data)
+            elf::parse(data).or_else(|_| elf_legacy::parse(data))
         } else {
             raw::parse(data, raw_base)
         }
@@ -271,7 +274,7 @@ mod tests {
     #[test]
     fn elf_minimal_parse() {
         let code = [0x90u8, 0xc3];
-        let b = super::elf::parse(&build_elf(&code, false)).unwrap();
+        let b = super::elf_legacy::parse(&build_elf(&code, false)).unwrap();
         assert_eq!(b.format, Format::Elf);
         assert_eq!(b.entry, 0x400000);
         assert_eq!(b.base, 0x400000);
@@ -283,7 +286,7 @@ mod tests {
     #[test]
     fn elf_symbols() {
         let code = [0x90u8, 0xc3];
-        let b = super::elf::parse(&build_elf(&code, true)).unwrap();
+        let b = super::elf_legacy::parse(&build_elf(&code, true)).unwrap();
         assert!(b
             .symbols
             .iter()
@@ -293,7 +296,7 @@ mod tests {
     #[test]
     fn pe_minimal_parse() {
         let code = [0x48u8, 0x89, 0xe5, 0xc3];
-        let b = super::pe::parse(&build_pe(&code)).unwrap();
+        let b = super::pe_legacy::parse(&build_pe(&code)).unwrap();
         assert_eq!(b.format, Format::Pe);
         assert_eq!(b.entry, 0x140001000);
         assert_eq!(b.base, 0x140000000);
@@ -327,8 +330,8 @@ mod tests {
 
     #[test]
     fn truncated_inputs_error() {
-        assert!(super::elf::parse(b"\x7fELF").is_err());
-        assert!(super::pe::parse(b"MZ").is_err());
+        assert!(super::elf_legacy::parse(b"\x7fELF").is_err());
+        assert!(super::pe_legacy::parse(b"MZ").is_err());
         assert!(super::raw::parse(&[], 0).is_err());
     }
 }

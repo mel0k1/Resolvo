@@ -1,6 +1,16 @@
 use crate::analysis::Program;
 use crate::core::{insn_bytes_hex, Insn};
 use crate::loader::Binary;
+use iced_x86::{Decoder, DecoderOptions, Formatter, IntelFormatter};
+
+pub fn iced_text(addr: u64, bytes: &[u8]) -> String {
+    let mut decoder = Decoder::with_ip(64, bytes, addr, DecoderOptions::NONE);
+    let insn = decoder.decode();
+    let mut formatter = IntelFormatter::new();
+    let mut out = String::new();
+    formatter.format(&insn, &mut out);
+    out
+}
 
 pub fn json_escape(s: &str) -> String {
     let mut out = String::new();
@@ -68,14 +78,19 @@ fn format_insn_line(
     i: &Insn,
     _blocks: &std::collections::BTreeMap<u64, crate::analysis::Block>,
 ) -> String {
-    let bytes = match bin.read(i.addr, i.len as usize) {
-        Some(b) => insn_bytes_hex(&b),
+    let raw = bin.read(i.addr, i.len as usize);
+    let bytes = match &raw {
+        Some(b) => insn_bytes_hex(b),
         None => "?".to_string(),
     };
-    let mut line = format!("{:8x}: {:<24} {}\n", i.addr, bytes, i);
+    let text = match &raw {
+        Some(b) => iced_text(i.addr, b),
+        None => i.to_string(),
+    };
+    let mut line = format!("{:8x}: {:<24} {}\n", i.addr, bytes, text);
     if let Some(t) = i.direct_target() {
         if let Some(name) = bin.name_of(t) {
-            line = format!("{:8x}: {:<24} {} ; {name}\n", i.addr, bytes, i);
+            line = format!("{:8x}: {:<24} {} ; {name}\n", i.addr, bytes, text);
         }
     }
     line
@@ -221,6 +236,7 @@ pub fn info_text(bin: &Binary) -> String {
                 crate::loader::SymKind::Func => "func",
                 crate::loader::SymKind::Object => "obj",
                 crate::loader::SymKind::Other => "other",
+                crate::loader::SymKind::Import => "imp",
             }
         ));
     }

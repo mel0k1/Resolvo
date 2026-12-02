@@ -4,19 +4,19 @@ Static analysis tool for x86-64 binaries: disassembler, decompiler and deobfusca
 
 Resolvo reads PE32+ and ELF64 images as well as flat raw files, decodes machine code with a built-in x86-64 decoder, discovers functions and their control flow graphs by recursive descent, lifts instructions into an intermediate representation with exact sub-register semantics and symbolic flags, and emits pseudo-C. Deobfuscation passes run on the CFG and IR before code generation, so the decompiler prints the cleaned-up program rather than the obfuscated one.
 
-The whole tool is written in Rust with zero third-party dependencies: no crate pulls in a decoder, an IR builder or a printer, everything is implemented in this repository and covered by tests.
+The analysis core (IR, lifter, dataflow, structurer, deobfuscator) is implemented in this repository and covered by tests. Three crates are used where they are stronger than anything hand-rolled: `goblin` for robust PE/ELF parsing with symbol and import recovery, `iced-x86` for complete Intel-syntax disassembly listings, and `petgraph` for dominator computations in the structurer.
 
 ## Features
 
 - Input formats: PE32+ (`.exe` / `.dll`), ELF64 (executables and shared objects), raw files with an explicit base address
 - Built-in x86-64 decoder: legacy and REX prefixes, ModRM/SIB addressing, RIP-relative operands, the common integer ISA (moves, ALU, shifts, multiplies, divides, stack ops, branches, calls, setcc/cmovcc, bit tests, string instructions, `endbr64`), unknown opcodes never abort analysis
-- Function discovery from the entry point, symbol tables, exports and call targets; PLT/GOT indirect calls and jumps are resolved through the GOT, indirect jumps through jump-table detection
+- Function discovery from the entry point, symbol tables, exports and call targets; imported functions are named through their GOT/IAT slots and PLT stubs, so decompiled code shows `printf()` instead of a stub address; indirect jumps are resolved through jump-table detection
 - IR with exact sub-register semantics (writes to `eax` clear the upper half of `rax`, writes to `al` merge into it) and symbolic flag registers; a refinement pass turns `cmp`/`test` plus `jcc` sequences into real C conditions
 - Dataflow analyses: constant propagation and folding, copy propagation, dead code elimination, algebraic simplification (including a set of mixed boolean-arithmetic identities used by obfuscators)
 - Control flow structuring: if/else chains, while and do-while loops, switch over jump tables, gotos only as a last resort, always complete output
 - Light type recovery: argument and return types from register usage, integer widths from instruction sizes, signedness from signed operations and comparisons, pointers from address computations
 - Deobfuscation passes: junk and dead-code removal, opaque predicate folding, jump threading, control-flow unflattening (state-machine dispatchers), single-byte XOR string decoding, stack string recovery
-- Output: Intel-syntax assembly with addresses and raw bytes, pseudo-C, JSON for scripting
+- Output: complete Intel-syntax assembly listings (iced-x86) with addresses and raw bytes, pseudo-C, JSON for scripting
 
 ## Build
 
@@ -24,7 +24,7 @@ The whole tool is written in Rust with zero third-party dependencies: no crate p
 cargo build --release
 ```
 
-A stable Rust toolchain (1.74 or newer) is the only requirement. The build is offline and deterministic because there are no dependencies to download.
+A stable Rust toolchain (1.74 or newer) is the only requirement.
 
 ## Usage
 
