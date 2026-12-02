@@ -155,6 +155,10 @@ pub fn json_disasm(bin: &Binary, prog: &Program) -> String {
                     ",\n      \"switch_targets\": [{}]",
                     targets.join(", ")
                 ));
+                out.push_str(&format!(
+                    ",\n      \"table_base\": \"0x{:x}\"",
+                    b.table_base
+                ));
             }
             out.push_str(&format!(
                 ",\n      \"succs\": [{}]\n",
@@ -173,7 +177,47 @@ pub fn json_disasm(bin: &Binary, prog: &Program) -> String {
             "\n"
         });
     }
-    out.push_str("  ]\n}\n");
+    out.push_str("  ],\n");
+    let mut switches = String::new();
+    let mut first = true;
+    for f in prog.funcs.iter() {
+        for b in f.blocks.values() {
+            if b.switch_targets.is_empty() {
+                continue;
+            }
+            let targets: Vec<String> = b
+                .switch_targets
+                .iter()
+                .map(|t| format!("\"0x{t:x}\""))
+                .collect();
+            let name = f
+                .name
+                .clone()
+                .unwrap_or_else(|| format!("sub_{:x}", f.addr));
+            let comma = if first {
+                first = false;
+                ""
+            } else {
+                ","
+            };
+            switches.push_str(&format!(
+                "{}\n    {{\"function\": \"{}\", \"block\": \"0x{:x}\", \"table\": \"0x{:x}\", \"entries\": {}, \"targets\": [{}]}}",
+                comma,
+                json_escape(&name),
+                b.addr,
+                b.table_base,
+                b.switch_targets.len(),
+                targets.join(", ")
+            ));
+        }
+    }
+    if first {
+        out.push_str("  \"switches\": []\n}\n");
+    } else {
+        out.push_str("  \"switches\": [");
+        out.push_str(&switches);
+        out.push_str("\n  ]\n}\n");
+    }
     out
 }
 

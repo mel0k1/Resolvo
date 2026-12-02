@@ -17,6 +17,7 @@ fn usage() -> String {
      --raw                skip deobfuscation passes in decomp\n  \
      --passes <a,b,c>     select deobfuscator passes\n  \
      --diff               show per-function CFG/stmt changes from passes\n  \
+     --syscalls-exit      treat every syscall as a no-return terminal\n  \
      --asm                show assembly alongside the deobf report\n  \
      --json               machine-readable output\n  \
      --out <dir>          output directory for all\n\n\
@@ -37,7 +38,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         let a = &args[i];
         if a.starts_with("--") {
             let name = a.trim_start_matches('-').to_string();
-            if name == "json" || name == "raw" || name == "asm" || name == "diff" {
+            if name == "json" || name == "raw" || name == "asm" || name == "diff" || name == "syscalls-exit" {
                 flags.insert(name, String::new());
                 i += 1;
             } else if i + 1 < args.len() {
@@ -83,8 +84,12 @@ fn load(file: &str, flags: &BTreeMap<String, String>) -> Binary {
     }
 }
 
-fn explore_or_exit(bin: &Binary) -> resolvo::analysis::Program {
-    let prog = explore(bin);
+fn explore_or_exit(bin: &Binary, syscalls_exit: bool) -> resolvo::analysis::Program {
+    let prog = if syscalls_exit {
+        resolvo::analysis::explore_with(bin, true)
+    } else {
+        explore(bin)
+    };
     if prog.funcs.is_empty() {
         eprintln!("error: no functions discovered");
         exit(2);
@@ -125,7 +130,7 @@ fn run_disasm(bin: &Binary, flags: &BTreeMap<String, String>) {
         }
         return;
     }
-    let prog = explore_or_exit(bin);
+    let prog = explore_or_exit(bin, flags.contains_key("syscalls-exit"));
     if flags.contains_key("json") {
         out(&output::json_disasm(bin, &prog));
     } else {
@@ -141,7 +146,7 @@ fn iced_len(addr: u64, bytes: &[u8]) -> usize {
 
 
 fn run_decomp(bin: &Binary, flags: &BTreeMap<String, String>) {
-    let prog = explore_or_exit(bin);
+    let prog = explore_or_exit(bin, flags.contains_key("syscalls-exit"));
     let mut funcs: Vec<resolvo::ir::IRFunction> =
         prog.funcs.iter().map(resolvo::ir::lift_function).collect();
     for f in &mut funcs {
@@ -181,7 +186,7 @@ fn resolve_func(funcs: &[resolvo::ir::IRFunction], spec: &str) -> Option<u64> {
 }
 
 fn run_deobf(bin: &Binary, flags: &BTreeMap<String, String>) {
-    let prog = explore_or_exit(bin);
+    let prog = explore_or_exit(bin, flags.contains_key("syscalls-exit"));
     let passes = deobf::parse_passes(flags.get("passes").map(|s| s.as_str()));
     let (_funcs, report, diffs) = deobf::run_on_program(bin, &prog, &passes);
     if flags.contains_key("json") {
@@ -203,7 +208,7 @@ fn run_all(bin: &Binary, flags: &BTreeMap<String, String>) {
         eprintln!("error: cannot create {out_dir}");
         exit(2);
     }
-    let prog = explore_or_exit(bin);
+    let prog = explore_or_exit(bin, flags.contains_key("syscalls-exit"));
     let passes = deobf::parse_passes(None);
     let (mut funcs, report, _diffs) = deobf::run_on_program(bin, &prog, &passes);
     std::fs::write(
@@ -241,6 +246,20 @@ fn out(s: &str) {
 }
 
 fn main() {
+    let worker = std::thread::Builder::new()
+        .stack_size(512 * 1024 * 1024)
+        .spawn(run_main)
+        .unwrap_or_else(|e| {
+            eprintln!("error: cannot start worker thread: {e}");
+            exit(2);
+        });
+    match worker.join() {
+        Ok(()) => {}
+        Err(_) => exit(101),
+    }
+}
+
+fn run_main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() {
         eprintln!("resolvo {}", resolvo::VERSION);

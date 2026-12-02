@@ -138,9 +138,22 @@ mod tests {
             0xc3,
         ];
         let c = decomp(&code, base);
-        assert!(c.contains("uint64_t rdi"), "{c}");
-        assert!(c.contains("uint64_t rcx"), "{c}");
-        assert!(c.contains("uint64_t sub_50000(uint64_t rdi, uint64_t rcx)"), "{c}");
+        assert!(c.contains("uint32_t rdi"), "{c}");
+        assert!(c.contains("uint32_t rcx"), "{c}");
+        assert!(c.contains("uint64_t sub_50000(uint32_t rdi, uint32_t rcx)"), "{c}");
+    }
+
+    #[test]
+    fn pointer_arg_detected_through_copy() {
+        let base = 0x51000u64;
+        let code = [
+            0x48, 0x89, 0xf8,
+            0x48, 0x8b, 0x00,
+            0xc3,
+        ];
+        let c = decomp(&code, base);
+        assert!(c.contains("char *rdi"), "{c}");
+        assert!(c.contains("uint64_t sub_51000(char *rdi)"), "{c}");
     }
 
     #[test]

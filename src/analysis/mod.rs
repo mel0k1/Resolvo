@@ -1,3 +1,3 @@
 pub mod explore;
 
-pub use explore::{explore, Block, EdgeKind, Function, Program};
+pub use explore::{explore, explore_with, Block, EdgeKind, Function, Program};

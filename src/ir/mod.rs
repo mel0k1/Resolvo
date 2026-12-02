@@ -186,16 +186,21 @@ pub fn flag_reg(id: u8) -> Reg {
     Reg::flag(id)
 }
 
+fn size_bits(size: u8) -> u32 {
+    let bits = (size.max(1).min(8) as u32) * 8;
+    bits - 1
+}
+
 pub fn sign_mask(size: u8) -> i64 {
-    1i64 << (size * 8 - 1)
+    1i64 << size_bits(size)
 }
 
 pub fn min_value(size: u8) -> i64 {
-    -(1i64 << (size * 8 - 1))
+    (-1i64) << size_bits(size)
 }
 
 pub fn max_value(size: u8) -> i64 {
-    (1i64 << (size * 8 - 1)) - 1
+    (1i64 << size_bits(size)) - 1
 }
 
 pub fn umax_value(size: u8) -> i64 {

@@ -19,6 +19,7 @@ pub struct Block {
     pub insns: Vec<Insn>,
     pub succs: Vec<(EdgeKind, u64)>,
     pub switch_targets: Vec<u64>,
+    pub table_base: u64,
 }
 
 impl Block {
@@ -40,6 +41,7 @@ pub struct Function {
     pub name: Option<String>,
     pub blocks: BTreeMap<u64, Block>,
     pub has_indirect: bool,
+    pub syscall_terminal: bool,
 }
 
 impl Function {
@@ -65,6 +67,7 @@ impl Function {
 #[derive(Clone, Debug, Default)]
 pub struct Program {
     pub funcs: Vec<Function>,
+    pub syscall_terminal: bool,
 }
 
 impl Program {
@@ -109,7 +112,7 @@ fn decode_at(bin: &Binary, cache: &mut BTreeMap<u64, Insn>, addr: u64) -> Insn {
     insn
 }
 
-fn detect_jump_table(bin: &Binary, mem: &MemOperand, next_addr: u64) -> Option<Vec<u64>> {
+fn detect_jump_table(bin: &Binary, mem: &MemOperand, next_addr: u64) -> Option<(u64, Vec<u64>)> {
     let index = mem.index?;
     if mem.scale != 8 || index.size != 8 {
         return None;
@@ -126,14 +129,16 @@ fn detect_jump_table(bin: &Binary, mem: &MemOperand, next_addr: u64) -> Option<V
     };
     let mut targets = Vec::new();
     for i in 0..MAX_TABLE_ENTRIES {
-        let t = bin.read_u64(table + (i as u64) * 8)?;
+        let Some(t) = bin.read_u64(table + (i as u64) * 8) else {
+            break;
+        };
         if !bin.is_exec(t) {
             break;
         }
         targets.push(t);
     }
     if targets.len() >= 2 && targets.len() < MAX_TABLE_ENTRIES {
-        Some(targets)
+        Some((table, targets))
     } else {
         None
     }
@@ -172,6 +177,7 @@ fn explore_function(
     cache: &mut BTreeMap<u64, Insn>,
     start: u64,
     name: Option<String>,
+    sys_term: bool,
 ) -> Function {
     let mut blocks: BTreeMap<u64, Block> = BTreeMap::new();
     let mut leaders: Vec<u64> = vec![start];
@@ -210,6 +216,7 @@ fn explore_function(
                         insns: tail,
                         succs: orig_succs,
                         switch_targets: orig_switch,
+                        table_base: 0,
                     },
                 );
                 let b = blocks.get_mut(&baddr).unwrap();
@@ -229,6 +236,7 @@ fn explore_function(
             insns: Vec::new(),
             succs: Vec::new(),
             switch_targets: Vec::new(),
+            table_base: 0,
         };
         let mut p = addr;
         loop {
@@ -251,8 +259,9 @@ fn explore_function(
                         block.succs.push((EdgeKind::Jump, *t as u64));
                     } else if let Some(Operand::Mem(m)) = insn.ops.first() {
                         match detect_jump_table(bin, m, next) {
-                            Some(targets) => {
+                            Some((table, targets)) => {
                                 block.switch_targets = targets.clone();
+                                block.table_base = table;
                                 for t in targets {
                                     queued.insert(t);
                                     leaders.push(t);
@@ -279,6 +288,9 @@ fn explore_function(
                     block.succs.push((EdgeKind::Fall, next));
                     queued.insert(next);
                     leaders.push(next);
+                    break;
+                }
+                InsnKind::Syscall if sys_term => {
                     break;
                 }
                 InsnKind::Call => {
@@ -309,10 +321,15 @@ fn explore_function(
         name,
         blocks,
         has_indirect,
+        syscall_terminal: sys_term,
     }
 }
 
 pub fn explore(bin: &Binary) -> Program {
+    explore_with(bin, false)
+}
+
+pub fn explore_with(bin: &Binary, syscalls_terminal: bool) -> Program {
     let mut cache: BTreeMap<u64, Insn> = BTreeMap::new();
     let mut work: VecDeque<(u64, Option<String>)> = VecDeque::new();
     for (addr, name) in bin.code_starts() {
@@ -325,7 +342,7 @@ pub fn explore(bin: &Binary) -> Program {
             continue;
         }
         done.insert(addr);
-        let f = explore_function(bin, &mut cache, addr, name);
+        let f = explore_function(bin, &mut cache, addr, name, syscalls_terminal);
         for t in f.callee_targets() {
             if !done.contains(&t) {
                 work.push_back((t, bin.name_of(t)));
@@ -334,7 +351,10 @@ pub fn explore(bin: &Binary) -> Program {
         funcs.push(f);
     }
     funcs.sort_by_key(|f| f.addr);
-    Program { funcs }
+    Program {
+        funcs,
+        syscall_terminal: syscalls_terminal,
+    }
 }
 
 #[cfg(test)]

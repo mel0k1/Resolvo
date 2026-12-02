@@ -982,7 +982,7 @@ fn lift_insn(lf: &mut Lifter, insn: &Insn, next: u64) -> Option<FlagCtx> {
     }
 }
 
-pub fn lift_block(block: &Block) -> IRBlock {
+pub fn lift_block(block: &Block, sys_term: bool) -> IRBlock {
     let mut lf = Lifter {
         out: Vec::new(),
         temp_count: 0,
@@ -1065,6 +1065,14 @@ pub fn lift_block(block: &Block) -> IRBlock {
                     term: Term::Stop,
                 };
             }
+            InsnKind::Syscall if sys_term => {
+                lf.emit(Stmt::Raw(insn.to_string()));
+                return IRBlock {
+                    addr: block.addr,
+                    stmts: lf.out,
+                    term: Term::Stop,
+                };
+            }
             _ => {}
         }
         ctx = lift_insn(&mut lf, insn, insn.end());
@@ -1084,7 +1092,7 @@ pub fn lift_block(block: &Block) -> IRBlock {
 pub fn lift_function(f: &Function) -> IRFunction {
     let mut blocks = std::collections::BTreeMap::new();
     for (addr, b) in &f.blocks {
-        blocks.insert(*addr, lift_block(b));
+        blocks.insert(*addr, lift_block(b, f.syscall_terminal));
     }
     IRFunction {
         addr: f.addr,
@@ -1106,6 +1114,31 @@ mod tests {
         let bin = raw::parse(code, base).unwrap();
         let prog = explore(&bin);
         lift_function(&prog.funcs[0])
+    }
+
+    #[test]
+    fn syscall_terminal_mode() {
+        let base = 0x20000u64;
+        let code = [
+            0xb8, 0x01, 0x00, 0x00, 0x00, 0x0f, 0x05, 0xb8, 0x3c, 0x00, 0x00, 0x00, 0x0f, 0x05,
+            0xc3,
+        ];
+        let bin = raw::parse(&code, base).unwrap();
+        let prog = crate::analysis::explore_with(&bin, true);
+        let f = lift_function(&prog.funcs[0]);
+        assert_eq!(f.blocks.len(), 1);
+        let b = f.block(base).unwrap();
+        assert!(matches!(b.term, Term::Stop));
+        assert!(b
+            .stmts
+            .iter()
+            .any(|s| matches!(s, Stmt::Raw(r) if r.contains("syscall"))));
+        assert!(prog.syscall_terminal);
+        let prog2 = crate::analysis::explore(&bin);
+        let f2 = lift_function(&prog2.funcs[0]);
+        let b2 = f2.block(base).unwrap();
+        assert!(matches!(b2.term, Term::Ret(_)), "term={:?} blocks={} flag={}", b2.term, f2.blocks.len(), prog2.syscall_terminal);
+        assert!(!prog2.syscall_terminal);
     }
 
     #[test]

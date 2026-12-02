@@ -303,9 +303,15 @@ pub fn emit_function(bin: &crate::loader::Binary, f: &IRFunction) -> String {
     let args = sig
         .args
         .iter()
-        .map(|slot| {
+        .zip(sig.arg_types.iter())
+        .map(|(slot, ty)| {
             let name = reg_name(*slot, 8, 0);
-            format!("uint64_t {name}")
+            let t = ty.name();
+            if t.ends_with('*') {
+                format!("{t}{name}")
+            } else {
+                format!("{t} {name}")
+            }
         })
         .collect::<Vec<_>>()
         .join(", ");

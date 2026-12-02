@@ -358,11 +358,23 @@ fn eval(e: &Expr, env: &Env) -> Option<i64> {
                 Some(((c as u64) >> shift & m) as i64)
             }
             Val::Copy(src) => {
-                if src.size == r.size && src.offset == r.offset {
-                    eval(&Expr::var(src), env)
-                } else {
-                    None
+                let mut cur = src;
+                for _ in 0..8 {
+                    if cur.size != r.size || cur.offset != r.offset {
+                        return None;
+                    }
+                    match env.get(cur.slot) {
+                        Val::Const(c) => {
+                            let shift = cur.offset as u32 * 8;
+                            let bits = cur.size as u32 * 8;
+                            let m = if bits >= 64 { u64::MAX } else { (1u64 << bits) - 1 };
+                            return Some(((c as u64) >> shift & m) as i64);
+                        }
+                        Val::Copy(next) => cur = next,
+                        Val::Unknown => return None,
+                    }
                 }
+                None
             }
             Val::Unknown => None,
         },
@@ -454,7 +466,13 @@ fn update_env(s: &Stmt, env: &mut Env) {
             let v = match eval(e, env) {
                 Some(c) => Val::Const(store_masked(c, r, env)),
                 None => match e {
-                    Expr::Var(src) if src.size == r.size && src.offset == r.offset && !r.is_flag() && src.slot < 40 => {
+                    Expr::Var(src)
+                        if src.size == r.size
+                            && src.offset == r.offset
+                            && !r.is_flag()
+                            && src.slot < 40
+                            && src.slot != r.slot =>
+                    {
                         Val::Copy(*src)
                     }
                     _ => Val::Unknown,
