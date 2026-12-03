@@ -1,7 +1,7 @@
 use crate::arch::decode;
 use crate::core::{Insn, InsnKind, MemOperand, Operand};
 use crate::loader::Binary;
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 const MAX_BLOCKS_PER_FUNC: usize = 8192;
 const MAX_TABLE_ENTRIES: usize = 1024;
@@ -143,6 +143,159 @@ fn detect_jump_table(bin: &Binary, mem: &MemOperand, next_addr: u64) -> Option<(
     }
 }
 
+#[derive(Clone, Debug)]
+enum TabVal {
+    Scaled(u64),
+    Lea(u64),
+    Load32(Box<TabVal>, Box<TabVal>, u64),
+    Sext(Box<TabVal>),
+    Sum(Box<TabVal>, Box<TabVal>),
+    Unknown,
+}
+
+fn tab_val(map: &HashMap<u8, TabVal>, r: &crate::core::Reg) -> TabVal {
+    map.get(&r.slot).cloned().unwrap_or(TabVal::Unknown)
+}
+
+fn tab_load_parts(v: &TabVal) -> Option<(&TabVal, &TabVal, u64)> {
+    match v {
+        TabVal::Load32(a, b, s) => Some((a, b, *s)),
+        _ => None,
+    }
+}
+
+fn tab_ot_elem(a: &TabVal, b: &TabVal, scale: u64) -> Option<(u64, u64)> {
+    match (a, b) {
+        (TabVal::Lea(ot), TabVal::Scaled(sc)) => Some((*ot, *sc)),
+        (TabVal::Scaled(sc), TabVal::Lea(ot)) => Some((*ot, *sc)),
+        (TabVal::Lea(ot), _) => Some((*ot, scale)),
+        (_, TabVal::Lea(ot)) => Some((*ot, scale)),
+        _ => None,
+    }
+}
+
+fn tab_resolve_indexed(v: &TabVal) -> Option<(u64, u64)> {
+    match v {
+        TabVal::Sext(inner) => {
+            let (a, b, s) = tab_load_parts(inner)?;
+            let (ot, mut elem) = tab_ot_elem(a, b, s)?;
+            if elem == 1 {
+                return None;
+            }
+            if elem != 4 {
+                elem = 4;
+            }
+            Some((ot, elem))
+        }
+        _ => None,
+    }
+}
+
+fn tab_targets(bin: &Binary, ot: u64, elem: u64, base: u64) -> Option<(u64, Vec<u64>)> {
+    let mut targets = Vec::new();
+    for i in 0..MAX_TABLE_ENTRIES {
+        let Some(raw) = bin.read_u64(ot + (i as u64) * elem) else {
+            break;
+        };
+        let off = raw as u32 as i32;
+        let t = (base as i64).wrapping_add(off as i64) as u64;
+        if !bin.is_exec(t) {
+            break;
+        }
+        targets.push(t);
+    }
+    if targets.len() >= 2 && targets.len() < MAX_TABLE_ENTRIES {
+        Some((ot, targets))
+    } else {
+        None
+    }
+}
+
+fn detect_two_level_table(bin: &Binary, insns: &[Insn], jump: &Operand) -> Option<(u64, Vec<u64>)> {
+    let mut map: HashMap<u8, TabVal> = HashMap::new();
+    for i in insns {
+        let next = i.addr + i.len as u64;
+        if i.kind == InsnKind::Cdqe {
+            if let Some(x) = map.get(&0).cloned() {
+                map.insert(0, TabVal::Sext(Box::new(x)));
+            }
+            continue;
+        }
+        let pair: Option<(&crate::core::Reg, &Operand)> = match (i.ops.first(), i.ops.get(1)) {
+            (Some(Operand::Reg(d)), Some(o)) => Some((d, o)),
+            _ => None,
+        };
+        let Some((d, src)) = pair else {
+            continue;
+        };
+        let v = match (&i.kind, src) {
+            (InsnKind::Lea, Operand::Mem(m)) => match (m.base, m.index) {
+                (None, Some(_)) if m.disp == 0 => TabVal::Scaled(m.scale as u64),
+                (Some(b), None) if b.slot == crate::core::RIP_SLOT => {
+                    TabVal::Lea((next as i64 + m.disp) as u64)
+                }
+                _ => TabVal::Unknown,
+            },
+            (InsnKind::Mov, Operand::Mem(m)) => match (m.base, m.index) {
+                (Some(b), Some(idx)) if b.slot != crate::core::RIP_SLOT => TabVal::Load32(
+                    Box::new(tab_val(&map, &b)),
+                    Box::new(tab_val(&map, &idx)),
+                    m.scale as u64,
+                ),
+                _ => TabVal::Unknown,
+            },
+            (InsnKind::Mov | InsnKind::Movzx, Operand::Reg(s)) => tab_val(&map, s),
+            (InsnKind::Movsx | InsnKind::Movsxd, Operand::Reg(s)) => {
+                TabVal::Sext(Box::new(tab_val(&map, s)))
+            }
+            (InsnKind::Cdqe, Operand::Reg(s)) => TabVal::Sext(Box::new(tab_val(&map, s))),
+            (InsnKind::Add, Operand::Reg(s)) => {
+                let a = tab_val(&map, d);
+                let b = tab_val(&map, s);
+                TabVal::Sum(Box::new(a), Box::new(b))
+            }
+            _ => TabVal::Unknown,
+        };
+        if !matches!(v, TabVal::Unknown) {
+            map.insert(d.slot, v);
+        } else {
+            map.remove(&d.slot);
+        }
+    }
+    let (v, base) = match jump {
+        Operand::Reg(r) => (map.get(&r.slot)?.clone(), None),
+        Operand::Mem(m) => {
+            if m.index.is_some() {
+                return None;
+            }
+            let b = m.base.as_ref()?;
+            (map.get(&b.slot)?.clone(), Some(m.disp as u64))
+        }
+        _ => return None,
+    };
+    match (&v, base) {
+        (TabVal::Sum(x, y), None) => {
+            let base = match (&**x, &**y) {
+                (TabVal::Lea(b), other) if matches!(tab_resolve_indexed(other), Some(_)) => *b,
+                (other, TabVal::Lea(b)) if matches!(tab_resolve_indexed(other), Some(_)) => *b,
+                _ => return None,
+            };
+            let indexed = if tab_resolve_indexed(x).is_some() {
+                x
+            } else {
+                y
+            };
+            let (ot, elem) = tab_resolve_indexed(indexed)?;
+            tab_targets(bin, ot, elem, base)
+        }
+        (other, Some(b)) => {
+            let (ot, elem) = tab_resolve_indexed(other)?;
+            tab_targets(bin, ot, elem, b)
+        }
+        _ => None,
+    }
+}
+
 fn resolve_got(bin: &Binary, m: &MemOperand, next: u64) -> Option<u64> {
     if m.base
         .map(|b| b.slot == crate::core::RIP_SLOT)
@@ -260,8 +413,23 @@ fn explore_function(
                         queued.insert(*t as u64);
                         leaders.push(*t as u64);
                         block.succs.push((EdgeKind::Jump, *t as u64));
-                    } else if let Some(Operand::Mem(m)) = insn.ops.first() {
-                        match detect_jump_table(bin, m, next) {
+                    } else {
+                        let detected = match insn.ops.first() {
+                            Some(Operand::Mem(m)) => {
+                                detect_jump_table(bin, m, next).or_else(|| {
+                                    detect_two_level_table(
+                                        bin,
+                                        &block.insns,
+                                        insn.ops.first().unwrap(),
+                                    )
+                                })
+                            }
+                            Some(Operand::Reg(_)) => {
+                                detect_two_level_table(bin, &block.insns, insn.ops.first().unwrap())
+                            }
+                            _ => None,
+                        };
+                        match detected {
                             Some((table, targets)) => {
                                 block.switch_targets = targets.clone();
                                 block.table_base = table;
@@ -274,8 +442,6 @@ fn explore_function(
                                 has_indirect = true;
                             }
                         }
-                    } else {
-                        has_indirect = true;
                     }
                     break;
                 }
@@ -480,6 +646,48 @@ mod tests {
         assert!(f.blocks.contains_key(&0x4000));
         assert!(f.blocks.contains_key(&0x4010));
         assert!(f.blocks.contains_key(&0x4020));
+        assert!(!f.has_indirect);
+    }
+
+    #[test]
+    fn two_level_jump_table() {
+        let base = 0x3000u64;
+        let b_addr = base + 0x20;
+        let ot = base + 0x40;
+        let mut code: Vec<u8> = Vec::new();
+        code.extend_from_slice(&[0x48, 0x8d, 0x14, 0x85, 0x00, 0x00, 0x00, 0x00]);
+        let rel1 = (ot as i64 - (base + 15) as i64) as i32;
+        code.extend_from_slice(&[0x48, 0x8d, 0x05]);
+        code.extend_from_slice(&rel1.to_le_bytes());
+        code.extend_from_slice(&[0x8b, 0x04, 0x02]);
+        code.extend_from_slice(&[0x48, 0x98]);
+        let rel2 = (b_addr as i64 - (base + 27) as i64) as i32;
+        code.extend_from_slice(&[0x48, 0x8d, 0x15]);
+        code.extend_from_slice(&rel2.to_le_bytes());
+        code.extend_from_slice(&[0x48, 0x01, 0xd0]);
+        code.extend_from_slice(&[0xff, 0xe0]);
+        while code.len() < 0x40 {
+            code.push(0xcc);
+        }
+        for rel in [0i32, 4, 8] {
+            code.extend_from_slice(&rel.to_le_bytes());
+        }
+        code.extend_from_slice(&0x7fff_ffffu32.to_le_bytes());
+        while code.len() < 0x80 {
+            code.push(0xcc);
+        }
+        let mut case_code = Vec::new();
+        for _ in 0..3 {
+            case_code.push(0xc3);
+            case_code.extend_from_slice(&[0xcc; 3]);
+        }
+        code.extend_from_slice(&case_code);
+        let bin = crate::loader::raw::parse(&code, base).unwrap();
+        let prog = explore(&bin);
+        let f = &prog.funcs[0];
+        let head = f.blocks.get(&base).unwrap();
+        assert_eq!(head.switch_targets, vec![b_addr, b_addr + 4, b_addr + 8]);
+        assert_eq!(head.table_base, ot);
         assert!(!f.has_indirect);
     }
 
