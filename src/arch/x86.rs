@@ -30,11 +30,13 @@ fn rd_i8(b: &[u8], p: usize) -> Option<i64> {
 }
 
 fn rd_i32(b: &[u8], p: usize) -> Option<i64> {
-    b.get(p..p + 4).map(|s| i32::from_le_bytes(s.try_into().unwrap()) as i64)
+    b.get(p..p + 4)
+        .map(|s| i32::from_le_bytes(s.try_into().unwrap()) as i64)
 }
 
 fn rd_u64(b: &[u8], p: usize) -> Option<i64> {
-    b.get(p..p + 8).map(|s| u64::from_le_bytes(s.try_into().unwrap()) as i64)
+    b.get(p..p + 8)
+        .map(|s| u64::from_le_bytes(s.try_into().unwrap()) as i64)
 }
 
 fn bad(addr: u64, len: u32) -> Insn {
@@ -115,11 +117,23 @@ fn mem_operand(
             };
             (base, d)
         };
-        Some(MemOperand { base, index, scale, disp, size })
+        Some(MemOperand {
+            base,
+            index,
+            scale,
+            disp,
+            size,
+        })
     } else if rm == 5 && modm == 0 {
         let d = rd_i32(b, *p)?;
         *p += 4;
-        Some(MemOperand { base: Some(Reg::rip()), index: None, scale: 1, disp: d, size })
+        Some(MemOperand {
+            base: Some(Reg::rip()),
+            index: None,
+            scale: 1,
+            disp: d,
+            size,
+        })
     } else {
         let base = Some(reg_full(rm, rex.b, 8));
         let disp = match modm {
@@ -135,7 +149,13 @@ fn mem_operand(
             }
             _ => 0,
         };
-        Some(MemOperand { base, index: None, scale: 1, disp, size })
+        Some(MemOperand {
+            base,
+            index: None,
+            scale: 1,
+            disp,
+            size,
+        })
     }
 }
 
@@ -145,7 +165,13 @@ pub fn decode(bytes: &[u8], addr: u64) -> Insn {
         return bad(addr, 1);
     }
     let mut p = 0usize;
-    let mut rex = Rex { w: false, r: false, x: false, b: false, present: false };
+    let mut rex = Rex {
+        w: false,
+        r: false,
+        x: false,
+        b: false,
+        present: false,
+    };
     let mut opsz = 4u8;
     let mut rep = false;
     let mut repne = false;
@@ -200,8 +226,26 @@ pub fn decode(bytes: &[u8], addr: u64) -> Insn {
         let op2 = bytes[p];
         p += 1;
         match op2 {
-            0x05 => return Insn { addr, len: p as u32, kind: InsnKind::Syscall, ops: vec![], rep: false, repne: false },
-            0x0B => return Insn { addr, len: p as u32, kind: InsnKind::Ud2, ops: vec![], rep: false, repne: false },
+            0x05 => {
+                return Insn {
+                    addr,
+                    len: p as u32,
+                    kind: InsnKind::Syscall,
+                    ops: vec![],
+                    rep: false,
+                    repne: false,
+                }
+            }
+            0x0B => {
+                return Insn {
+                    addr,
+                    len: p as u32,
+                    kind: InsnKind::Ud2,
+                    ops: vec![],
+                    rep: false,
+                    repne: false,
+                }
+            }
             0x1E => {
                 let (m, _, rm) = match read_mrm(bytes, p) {
                     Some(v) => v,
@@ -215,7 +259,14 @@ pub fn decode(bytes: &[u8], addr: u64) -> Insn {
                 } else {
                     p += 1;
                 }
-                return Insn { addr, len: p as u32, kind: InsnKind::Endbr, ops: vec![], rep: false, repne: false };
+                return Insn {
+                    addr,
+                    len: p as u32,
+                    kind: InsnKind::Endbr,
+                    ops: vec![],
+                    rep: false,
+                    repne: false,
+                };
             }
             0x1F => {
                 let (m, _, rm) = match read_mrm(bytes, p) {
@@ -225,10 +276,35 @@ pub fn decode(bytes: &[u8], addr: u64) -> Insn {
                 if mem_operand(bytes, &mut p, m, rm, &rex, 4).is_none() {
                     return bad(addr, p as u32);
                 }
-                return Insn { addr, len: p as u32, kind: InsnKind::Nop, ops: vec![], rep: false, repne: false };
+                return Insn {
+                    addr,
+                    len: p as u32,
+                    kind: InsnKind::Nop,
+                    ops: vec![],
+                    rep: false,
+                    repne: false,
+                };
             }
-            0x31 => return Insn { addr, len: p as u32, kind: InsnKind::Rdtsc, ops: vec![], rep: false, repne: false },
-            0xA2 => return Insn { addr, len: p as u32, kind: InsnKind::Cpuid, ops: vec![], rep: false, repne: false },
+            0x31 => {
+                return Insn {
+                    addr,
+                    len: p as u32,
+                    kind: InsnKind::Rdtsc,
+                    ops: vec![],
+                    rep: false,
+                    repne: false,
+                }
+            }
+            0xA2 => {
+                return Insn {
+                    addr,
+                    len: p as u32,
+                    kind: InsnKind::Cpuid,
+                    ops: vec![],
+                    rep: false,
+                    repne: false,
+                }
+            }
             0xAE => {
                 let (m, _, _) = match read_mrm(bytes, p) {
                     Some(v) => v,
@@ -236,7 +312,14 @@ pub fn decode(bytes: &[u8], addr: u64) -> Insn {
                 };
                 p += 1;
                 if m == 3 || rep || repne {
-                    return Insn { addr, len: p as u32, kind: InsnKind::Fence, ops: vec![], rep: false, repne: false };
+                    return Insn {
+                        addr,
+                        len: p as u32,
+                        kind: InsnKind::Fence,
+                        ops: vec![],
+                        rep: false,
+                        repne: false,
+                    };
                 }
                 return bad(addr, p as u32);
             }
@@ -256,7 +339,14 @@ pub fn decode(bytes: &[u8], addr: u64) -> Insn {
                         None => return bad(addr, p as u32),
                     }
                 };
-                return Insn { addr, len: p as u32, kind: InsnKind::Cmov(cond), ops: vec![Operand::Reg(dst), src], rep: false, repne: false };
+                return Insn {
+                    addr,
+                    len: p as u32,
+                    kind: InsnKind::Cmov(cond),
+                    ops: vec![Operand::Reg(dst), src],
+                    rep: false,
+                    repne: false,
+                };
             }
             0x80..=0x8F => {
                 let cond = Cond::from_code(op2 & 0xF);
@@ -266,7 +356,14 @@ pub fn decode(bytes: &[u8], addr: u64) -> Insn {
                 };
                 p += 4;
                 let target = end_of(p).wrapping_add(rel as u64);
-                return Insn { addr, len: p as u32, kind: InsnKind::Jcc(cond), ops: vec![Operand::Imm(target as i64)], rep: false, repne: false };
+                return Insn {
+                    addr,
+                    len: p as u32,
+                    kind: InsnKind::Jcc(cond),
+                    ops: vec![Operand::Imm(target as i64)],
+                    rep: false,
+                    repne: false,
+                };
             }
             0x90..=0x9F => {
                 let cond = Cond::from_code(op2 & 0xF);
@@ -283,7 +380,14 @@ pub fn decode(bytes: &[u8], addr: u64) -> Insn {
                         None => return bad(addr, p as u32),
                     }
                 };
-                return Insn { addr, len: p as u32, kind: InsnKind::Setcc(cond), ops: vec![dst], rep: false, repne: false };
+                return Insn {
+                    addr,
+                    len: p as u32,
+                    kind: InsnKind::Setcc(cond),
+                    ops: vec![dst],
+                    rep: false,
+                    repne: false,
+                };
             }
             0xA3 | 0xAB | 0xB3 | 0xBB => {
                 let kind = match op2 {
@@ -306,7 +410,14 @@ pub fn decode(bytes: &[u8], addr: u64) -> Insn {
                         None => return bad(addr, p as u32),
                     }
                 };
-                return Insn { addr, len: p as u32, kind, ops: vec![dst, src], rep: false, repne: false };
+                return Insn {
+                    addr,
+                    len: p as u32,
+                    kind,
+                    ops: vec![dst, src],
+                    rep: false,
+                    repne: false,
+                };
             }
             0xAF => {
                 let (m, rg, rm) = match read_mrm(bytes, p) {
@@ -323,7 +434,14 @@ pub fn decode(bytes: &[u8], addr: u64) -> Insn {
                         None => return bad(addr, p as u32),
                     }
                 };
-                return Insn { addr, len: p as u32, kind: InsnKind::Imul, ops: vec![Operand::Reg(dst), src], rep: false, repne: false };
+                return Insn {
+                    addr,
+                    len: p as u32,
+                    kind: InsnKind::Imul,
+                    ops: vec![Operand::Reg(dst), src],
+                    rep: false,
+                    repne: false,
+                };
             }
             0xB6 | 0xB7 | 0xBE | 0xBF => {
                 let srcsize = if op2 == 0xB6 || op2 == 0xBE { 1 } else { 2 };
@@ -350,7 +468,14 @@ pub fn decode(bytes: &[u8], addr: u64) -> Insn {
                         None => return bad(addr, p as u32),
                     }
                 };
-                return Insn { addr, len: p as u32, kind, ops: vec![Operand::Reg(dst), src], rep: false, repne: false };
+                return Insn {
+                    addr,
+                    len: p as u32,
+                    kind,
+                    ops: vec![Operand::Reg(dst), src],
+                    rep: false,
+                    repne: false,
+                };
             }
             0xBA => {
                 let (m, rg, rm) = match read_mrm(bytes, p) {
@@ -378,7 +503,14 @@ pub fn decode(bytes: &[u8], addr: u64) -> Insn {
                     None => return bad(addr, p as u32),
                 };
                 p += 1;
-                return Insn { addr, len: p as u32, kind, ops: vec![dst, Operand::Imm(imm)], rep: false, repne: false };
+                return Insn {
+                    addr,
+                    len: p as u32,
+                    kind,
+                    ops: vec![dst, Operand::Imm(imm)],
+                    rep: false,
+                    repne: false,
+                };
             }
             0xA4 | 0xA5 | 0xAC | 0xAD => {
                 let kind = if op2 == 0xA4 || op2 == 0xA5 {
@@ -410,7 +542,14 @@ pub fn decode(bytes: &[u8], addr: u64) -> Insn {
                 } else {
                     Operand::Reg(Reg::new(1, 1))
                 };
-                return Insn { addr, len: p as u32, kind, ops: vec![dst, Operand::Reg(mid), cnt], rep: false, repne: false };
+                return Insn {
+                    addr,
+                    len: p as u32,
+                    kind,
+                    ops: vec![dst, Operand::Reg(mid), cnt],
+                    rep: false,
+                    repne: false,
+                };
             }
             0xC0 | 0xC1 => {
                 let (m, rg, rm) = match read_mrm(bytes, p) {
@@ -435,11 +574,25 @@ pub fn decode(bytes: &[u8], addr: u64) -> Insn {
                         None => return bad(addr, p as u32),
                     }
                 };
-                return Insn { addr, len: p as u32, kind: InsnKind::Xadd, ops: vec![dst, src], rep: false, repne: false };
+                return Insn {
+                    addr,
+                    len: p as u32,
+                    kind: InsnKind::Xadd,
+                    ops: vec![dst, src],
+                    rep: false,
+                    repne: false,
+                };
             }
             0xC8..=0xCF => {
                 let r = reg_full(op2 & 7, rex.b, s);
-                return Insn { addr, len: p as u32, kind: InsnKind::Bswap, ops: vec![Operand::Reg(r)], rep: false, repne: false };
+                return Insn {
+                    addr,
+                    len: p as u32,
+                    kind: InsnKind::Bswap,
+                    ops: vec![Operand::Reg(r)],
+                    rep: false,
+                    repne: false,
+                };
             }
             _ => return bad(addr, p as u32),
         }
@@ -450,7 +603,10 @@ pub fn decode(bytes: &[u8], addr: u64) -> Insn {
         0x90 => Some((InsnKind::Nop, vec![])),
         0x91..=0x97 => {
             let r = reg_full(op & 7, rex.b, 8);
-            Some((InsnKind::Xchg, vec![Operand::Reg(Reg::new(0, 8)), Operand::Reg(r)]))
+            Some((
+                InsnKind::Xchg,
+                vec![Operand::Reg(Reg::new(0, 8)), Operand::Reg(r)],
+            ))
         }
         0x50..=0x57 => {
             let r = reg_full(op & 7, rex.b, 8);
@@ -525,7 +681,10 @@ pub fn decode(bytes: &[u8], addr: u64) -> Insn {
                     None => return bad(addr, p as u32),
                 }
             };
-            Some((InsnKind::Imul, vec![Operand::Reg(dst), src, Operand::Imm(imm)]))
+            Some((
+                InsnKind::Imul,
+                vec![Operand::Reg(dst), src, Operand::Imm(imm)],
+            ))
         }
         0x70..=0x7F => {
             let rel = match rd_i8(bytes, p) {
@@ -701,7 +860,11 @@ pub fn decode(bytes: &[u8], addr: u64) -> Insn {
             Some((InsnKind::Pop, vec![dst]))
         }
         0x98 => {
-            let kind = if rex.w { InsnKind::Cdqe } else { InsnKind::Cwde };
+            let kind = if rex.w {
+                InsnKind::Cdqe
+            } else {
+                InsnKind::Cwde
+            };
             Some((kind, vec![]))
         }
         0x99 => {
@@ -716,7 +879,10 @@ pub fn decode(bytes: &[u8], addr: u64) -> Insn {
                 None => return bad(addr, p as u32),
             };
             p += 1;
-            Some((InsnKind::Test, vec![Operand::Reg(Reg::new(0, 1)), Operand::Imm(imm)]))
+            Some((
+                InsnKind::Test,
+                vec![Operand::Reg(Reg::new(0, 1)), Operand::Imm(imm)],
+            ))
         }
         0xA9 => {
             let imm = match rd_i32(bytes, p) {
@@ -724,7 +890,10 @@ pub fn decode(bytes: &[u8], addr: u64) -> Insn {
                 None => return bad(addr, p as u32),
             };
             p += 4;
-            Some((InsnKind::Test, vec![Operand::Reg(Reg::new(0, s)), Operand::Imm(imm)]))
+            Some((
+                InsnKind::Test,
+                vec![Operand::Reg(Reg::new(0, s)), Operand::Imm(imm)],
+            ))
         }
         0xA4..=0xA7 | 0xAA..=0xAF => {
             let size = match op {
@@ -845,7 +1014,15 @@ pub fn decode(bytes: &[u8], addr: u64) -> Insn {
                     None => return bad(addr, p as u32),
                 }
             };
-            let used = if sz == 1 { 1 } else { if s == 2 { 2 } else { 4 } };
+            let used = if sz == 1 {
+                1
+            } else {
+                if s == 2 {
+                    2
+                } else {
+                    4
+                }
+            };
             p += used;
             Some((InsnKind::Mov, vec![dst, Operand::Imm(imm)]))
         }
@@ -1043,10 +1220,7 @@ pub fn decode(bytes: &[u8], addr: u64) -> Insn {
                         None => return bad(addr, p as u32),
                     };
                     p += 1;
-                    Some((
-                        kind,
-                        vec![Operand::Reg(Reg::new(0, 1)), Operand::Imm(imm)],
-                    ))
+                    Some((kind, vec![Operand::Reg(Reg::new(0, 1)), Operand::Imm(imm)]))
                 }
                 _ => {
                     let imm = match rd_i32(bytes, p) {
@@ -1054,10 +1228,7 @@ pub fn decode(bytes: &[u8], addr: u64) -> Insn {
                         None => return bad(addr, p as u32),
                     };
                     p += 4;
-                    Some((
-                        kind,
-                        vec![Operand::Reg(Reg::new(0, s)), Operand::Imm(imm)],
-                    ))
+                    Some((kind, vec![Operand::Reg(Reg::new(0, s)), Operand::Imm(imm)]))
                 }
             }
         }
@@ -1110,9 +1281,15 @@ mod tests {
         assert_eq!(dis(&[0x48, 0x89, 0xe5]), "mov rbp, rsp");
         assert_eq!(dis(&[0x89, 0xc8]), "mov eax, ecx");
         assert_eq!(dis(&[0x88, 0xc8]), "mov al, cl");
-        assert_eq!(dis(&[0x48, 0x8b, 0x45, 0xf8]), "mov rax, qword ptr [rbp - 0x8]");
+        assert_eq!(
+            dis(&[0x48, 0x8b, 0x45, 0xf8]),
+            "mov rax, qword ptr [rbp - 0x8]"
+        );
         assert_eq!(dis(&[0xb8, 0x05, 0x00, 0x00, 0x00]), "mov eax, 0x5");
-        assert_eq!(dis(&[0x48, 0xb8, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00]), "mov rax, 0x100000000");
+        assert_eq!(
+            dis(&[0x48, 0xb8, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00]),
+            "mov rax, 0x100000000"
+        );
         assert_eq!(dis(&[0xb0, 0x7f]), "mov al, 0x7f");
         assert_eq!(dis(&[0x40, 0xb4, 0x7f]), "mov spl, 0x7f");
         assert_eq!(dis(&[0x88, 0x45, 0xf5]), "mov byte ptr [rbp - 0xb], al");
@@ -1125,7 +1302,10 @@ mod tests {
         assert_eq!(dis(&[0x29, 0xc8]), "sub eax, ecx");
         assert_eq!(dis(&[0x48, 0x83, 0xc0, 0x08]), "add rax, 0x8");
         assert_eq!(dis(&[0x83, 0xc0, 0xfe]), "add eax, -0x2");
-        assert_eq!(dis(&[0x81, 0xe0, 0xff, 0xff, 0x00, 0x00]), "and eax, 0xffff");
+        assert_eq!(
+            dis(&[0x81, 0xe0, 0xff, 0xff, 0x00, 0x00]),
+            "and eax, 0xffff"
+        );
         assert_eq!(dis(&[0x39, 0xc8]), "cmp eax, ecx");
         assert_eq!(dis(&[0x48, 0x39, 0xc8]), "cmp rax, rcx");
         assert_eq!(dis(&[0x85, 0xc8]), "test eax, ecx");
@@ -1167,14 +1347,26 @@ mod tests {
             }
             _ => panic!("expected mem"),
         }
-        assert_eq!(dis(&[0x8b, 0x05, 0x11, 0x00, 0x00, 0x00]), "mov eax, dword ptr [rip + 0x11]");
+        assert_eq!(
+            dis(&[0x8b, 0x05, 0x11, 0x00, 0x00, 0x00]),
+            "mov eax, dword ptr [rip + 0x11]"
+        );
     }
 
     #[test]
     fn sib_and_rex() {
-        assert_eq!(dis(&[0x48, 0x8b, 0x04, 0xc5, 0x10, 0x00, 0x00, 0x00]), "mov rax, qword ptr [rax*8 + 0x10]");
-        assert_eq!(dis(&[0x48, 0x8b, 0x44, 0xc8, 0x10]), "mov rax, qword ptr [rax + rcx*8 + 0x10]");
-        assert_eq!(dis(&[0x8b, 0x44, 0x24, 0x08]), "mov eax, dword ptr [rsp + 0x8]");
+        assert_eq!(
+            dis(&[0x48, 0x8b, 0x04, 0xc5, 0x10, 0x00, 0x00, 0x00]),
+            "mov rax, qword ptr [rax*8 + 0x10]"
+        );
+        assert_eq!(
+            dis(&[0x48, 0x8b, 0x44, 0xc8, 0x10]),
+            "mov rax, qword ptr [rax + rcx*8 + 0x10]"
+        );
+        assert_eq!(
+            dis(&[0x8b, 0x44, 0x24, 0x08]),
+            "mov eax, dword ptr [rsp + 0x8]"
+        );
         assert_eq!(dis(&[0x44, 0x89, 0xc1]), "mov ecx, r8d");
         assert_eq!(dis(&[0x44, 0x88, 0xc1]), "mov cl, r8b");
         assert_eq!(dis(&[0x40, 0x88, 0xf0]), "mov al, sil");
@@ -1194,16 +1386,25 @@ mod tests {
         assert_eq!(dis(&[0x0f, 0x94, 0xc0]), "sete al");
         assert_eq!(dis(&[0x0f, 0x44, 0xc1]), "cmove eax, ecx");
         assert_eq!(dis(&[0x0f, 0xaf, 0xc1]), "imul eax, ecx");
-        assert_eq!(dis(&[0x69, 0xc1, 0x05, 0x00, 0x00, 0x00]), "imul eax, ecx, 0x5");
+        assert_eq!(
+            dis(&[0x69, 0xc1, 0x05, 0x00, 0x00, 0x00]),
+            "imul eax, ecx, 0x5"
+        );
         assert_eq!(dis(&[0x6b, 0xc1, 0x05]), "imul eax, ecx, 0x5");
         assert_eq!(dis(&[0xc1, 0xe0, 0x04]), "shl eax, 0x4");
         assert_eq!(dis(&[0xd3, 0xe0]), "shl eax, cl");
         assert_eq!(dis(&[0x0f, 0xc8]), "bswap eax");
-        assert_eq!(dis(&[0xf7, 0x35, 0x00, 0x00, 0x00, 0x00]), "div dword ptr [rip + 0x0]");
+        assert_eq!(
+            dis(&[0xf7, 0x35, 0x00, 0x00, 0x00, 0x00]),
+            "div dword ptr [rip + 0x0]"
+        );
         assert_eq!(dis(&[0xf7, 0xd8]), "neg eax");
         assert_eq!(dis(&[0xf7, 0xd0]), "not eax");
         assert_eq!(dis(&[0xff, 0xd0]), "call rax");
-        assert_eq!(dis(&[0xff, 0x25, 0x00, 0x00, 0x00, 0x00]), "jmp qword ptr [rip + 0x0]");
+        assert_eq!(
+            dis(&[0xff, 0x25, 0x00, 0x00, 0x00, 0x00]),
+            "jmp qword ptr [rip + 0x0]"
+        );
         assert_eq!(dis(&[0xc9]), "leave");
         assert_eq!(dis(&[0x63, 0xc1]), "movsxd eax, ecx");
         assert_eq!(dis(&[0x0f, 0xb6, 0xc1]), "movzx eax, cl");

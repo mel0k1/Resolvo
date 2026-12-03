@@ -19,9 +19,24 @@ pub struct PassSummary {
 }
 
 #[cfg(feature = "emul")]
-pub const ALL_PASSES: [&str; 7] = ["junk", "emul", "opaque", "constprop", "threads", "unflat", "strings"];
+pub const ALL_PASSES: [&str; 7] = [
+    "junk",
+    "emul",
+    "opaque",
+    "constprop",
+    "threads",
+    "unflat",
+    "strings",
+];
 #[cfg(not(feature = "emul"))]
-pub const ALL_PASSES: [&str; 6] = ["junk", "opaque", "constprop", "threads", "unflat", "strings"];
+pub const ALL_PASSES: [&str; 6] = [
+    "junk",
+    "opaque",
+    "constprop",
+    "threads",
+    "unflat",
+    "strings",
+];
 
 pub fn parse_passes(spec: Option<&str>) -> Vec<String> {
     match spec {
@@ -94,7 +109,7 @@ pub fn run_on_program(
     }
     let mut diffs = Vec::new();
     for f in &funcs {
-        if let Some(&(a, bl, st, br)) = before.iter().find(|(a, _, _, _)| *a == f.addr) {
+        if let Some(&(_, bl, st, br)) = before.iter().find(|(a, _, _, _)| *a == f.addr) {
             let (abl, ast, abr) = func_stats(f);
             if abl != bl || ast != st || abr != br {
                 diffs.push(FuncDiff {
@@ -498,11 +513,30 @@ fn strings_pass(bin: &Binary, funcs: &[IRFunction], notes: &mut Vec<String>) {
                     .chars()
                     .filter(|c| {
                         c.is_ascii_alphanumeric()
-                            || matches!(c, ' ' | '_' | '.' | '-' | '!' | '{' | '}' | '[' | ']' | '/' | ':' | ',' | '=' | '+' | '*')
+                            || matches!(
+                                c,
+                                ' ' | '_'
+                                    | '.'
+                                    | '-'
+                                    | '!'
+                                    | '{'
+                                    | '}'
+                                    | '['
+                                    | ']'
+                                    | '/'
+                                    | ':'
+                                    | ','
+                                    | '='
+                                    | '+'
+                                    | '*'
+                            )
                     })
                     .count();
                 let has_zero = bytes[start..j].iter().any(|b| *b == 0);
-                let unique = decoded.chars().collect::<std::collections::HashSet<_>>().len();
+                let unique = decoded
+                    .chars()
+                    .collect::<std::collections::HashSet<_>>()
+                    .len();
                 let nul_terminated = j == bytes.len() || bytes[j] as u16 == key;
                 let overlaps = reported.iter().any(|(a, b)| start < *b && *a < j);
                 if len >= 8
@@ -512,7 +546,13 @@ fn strings_pass(bin: &Binary, funcs: &[IRFunction], notes: &mut Vec<String>) {
                     && nul_terminated
                     && !overlaps
                 {
-                    candidates.push(((score * 1000 / len.max(1)) as u32, len, s.va + start as u64, key, decoded));
+                    candidates.push((
+                        (score * 1000 / len.max(1)) as u32,
+                        len,
+                        s.va + start as u64,
+                        key,
+                        decoded,
+                    ));
                     reported.push((start, j));
                     i = j;
                 } else {
@@ -626,7 +666,10 @@ mod tests {
         let bin = raw::parse(&data, 0x1000).unwrap();
         let mut notes = Vec::new();
         strings_pass(&bin, &[], &mut notes);
-        assert!(notes.iter().any(|n| n.contains("flag{test_secret}")), "{notes:?}");
+        assert!(
+            notes.iter().any(|n| n.contains("flag{test_secret}")),
+            "{notes:?}"
+        );
     }
 
     #[test]
@@ -637,7 +680,10 @@ mod tests {
         let bin = raw::parse(&data, 0x1000).unwrap();
         let mut notes = Vec::new();
         strings_pass(&bin, &[], &mut notes);
-        assert!(notes.iter().all(|n| !n.contains("just a plain")), "{notes:?}");
+        assert!(
+            notes.iter().all(|n| !n.contains("just a plain")),
+            "{notes:?}"
+        );
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use super::{Format, Section, SectionFlags, SymKind, Symbol, Binary};
+use super::{Binary, Format, Section, SectionFlags, SymKind, Symbol};
 use goblin::pe::PE;
 
 pub fn parse(data: &[u8]) -> Result<Binary, String> {

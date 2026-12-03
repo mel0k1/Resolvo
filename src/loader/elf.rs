@@ -1,4 +1,4 @@
-use super::{Format, Section, SectionFlags, SymKind, Symbol, Binary};
+use super::{Binary, Format, Section, SectionFlags, SymKind, Symbol};
 use goblin::elf::header::EM_X86_64;
 use goblin::elf::program_header::PT_LOAD;
 use std::collections::HashMap;
@@ -100,7 +100,9 @@ pub fn parse(data: &[u8]) -> Result<Binary, String> {
             .and_then(|s| {
                 let off = (slot - s.va) as usize;
                 if off + 8 <= s.bytes.len() {
-                    Some(u64::from_le_bytes(s.bytes[off..off + 8].try_into().unwrap()))
+                    Some(u64::from_le_bytes(
+                        s.bytes[off..off + 8].try_into().unwrap(),
+                    ))
                 } else {
                     None
                 }

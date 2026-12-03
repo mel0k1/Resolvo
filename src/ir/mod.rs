@@ -109,11 +109,20 @@ impl Expr {
     }
 
     pub fn cast(e: Expr, from: u8, to: u8, signed: bool) -> Expr {
-        Expr::Cast { e: Box::new(e), from, to, signed }
+        Expr::Cast {
+            e: Box::new(e),
+            from,
+            to,
+            signed,
+        }
     }
 
     pub fn cond(c: Cond, a: Expr, b: Expr) -> Expr {
-        Expr::Cond { c, a: Box::new(a), b: Box::new(b) }
+        Expr::Cond {
+            c,
+            a: Box::new(a),
+            b: Box::new(b),
+        }
     }
 
     pub fn as_imm(&self) -> Option<i64> {
@@ -219,7 +228,11 @@ pub fn mask_value(v: i64, size: u8) -> i64 {
 pub fn simplify_neg(e: Expr) -> Expr {
     match e {
         Expr::Imm(v, s) => Expr::imm(if v != 0 { 0 } else { 1 }, s),
-        Expr::Cond { c, a, b } => Expr::Cond { c: c.invert(), a, b },
+        Expr::Cond { c, a, b } => Expr::Cond {
+            c: c.invert(),
+            a,
+            b,
+        },
         other => Expr::un(UnOp::Not, other, 1),
     }
 }

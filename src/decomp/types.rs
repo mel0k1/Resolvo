@@ -2,6 +2,7 @@ use crate::ir::*;
 use std::collections::{HashMap, HashSet};
 
 const ARG_SLOTS: [u8; 6] = [7, 6, 2, 1, 8, 9];
+pub(crate) const ABI_SLOTS: [u8; 6] = [7, 6, 2, 1, 8, 9];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ArgType {
@@ -24,6 +25,7 @@ impl ArgType {
     }
 }
 
+#[derive(Clone)]
 pub struct Sig {
     pub args: Vec<u8>,
     pub ret: bool,
@@ -58,7 +60,10 @@ fn record_width(e: &Expr, widths: &mut HashMap<u8, HashSet<u8>>, forced: Option<
     match e {
         Expr::Var(r) => {
             if ARG_SLOTS.contains(&r.slot) {
-                widths.entry(r.slot).or_default().insert(forced.unwrap_or(r.size));
+                widths
+                    .entry(r.slot)
+                    .or_default()
+                    .insert(forced.unwrap_or(r.size));
             }
         }
         Expr::Load(a, _) => record_width(a, widths, forced),
@@ -86,6 +91,7 @@ fn mark_addr_vars(e: &Expr, ptrs: &mut HashSet<u8>, ptr_stacks: &mut HashSet<i64
                 ptrs.insert(r.slot);
             }
         }
+        Expr::Bin(BinOp::Mul, _, _, _) => {}
         Expr::Load(inner, _) => {
             if let Some(off) = stack_off_of(inner) {
                 ptr_stacks.insert(off);
@@ -253,6 +259,12 @@ pub fn signature(f: &IRFunction) -> Sig {
             break;
         }
     }
+    args.sort_by_key(|slot| {
+        ABI_SLOTS
+            .iter()
+            .position(|&s| s == *slot)
+            .unwrap_or(usize::MAX)
+    });
     let arg_types = args
         .iter()
         .map(|slot| {
@@ -260,9 +272,15 @@ pub fn signature(f: &IRFunction) -> Sig {
                 ArgType::Ptr
             } else {
                 match widths.get(slot) {
-                    Some(sizes) if !sizes.is_empty() && sizes.iter().all(|&s| s == 1) => ArgType::U8,
-                    Some(sizes) if !sizes.is_empty() && sizes.iter().all(|&s| s == 2) => ArgType::U16,
-                    Some(sizes) if !sizes.is_empty() && sizes.iter().all(|&s| s == 4) => ArgType::U32,
+                    Some(sizes) if !sizes.is_empty() && sizes.iter().all(|&s| s == 1) => {
+                        ArgType::U8
+                    }
+                    Some(sizes) if !sizes.is_empty() && sizes.iter().all(|&s| s == 2) => {
+                        ArgType::U16
+                    }
+                    Some(sizes) if !sizes.is_empty() && sizes.iter().all(|&s| s == 4) => {
+                        ArgType::U32
+                    }
                     _ => ArgType::U64,
                 }
             }
@@ -339,10 +357,7 @@ mod tests {
     #[test]
     fn dword_only_arg_is_u32() {
         let f = irf(
-            vec![Stmt::Set(
-                Reg::new(0, 8),
-                Expr::var(Reg::new(6, 4)),
-            )],
+            vec![Stmt::Set(Reg::new(0, 8), Expr::var(Reg::new(6, 4)))],
             Term::Ret(Some(Expr::var(Reg::new(0, 8)))),
         );
         let sig = signature(&f);
@@ -355,7 +370,12 @@ mod tests {
         let f = irf(
             vec![Stmt::Set(
                 Reg::new(0, 8),
-                Expr::Bin(crate::ir::BinOp::Add, Box::new(Expr::var(Reg::new(2, 8))), Box::new(Expr::imm(5, 8)), 8),
+                Expr::Bin(
+                    crate::ir::BinOp::Add,
+                    Box::new(Expr::var(Reg::new(2, 8))),
+                    Box::new(Expr::imm(5, 8)),
+                    8,
+                ),
             )],
             Term::Ret(Some(Expr::var(Reg::new(0, 8)))),
         );
@@ -381,5 +401,28 @@ mod tests {
         let sig = signature(&f);
         assert_eq!(sig.args, vec![7]);
         assert_eq!(sig.arg_types, vec![ArgType::U64]);
+    }
+}
+
+pub fn ret_with_ext_calls(f: &mut IRFunction, names: &HashMap<u64, String>) {
+    if f.has_ret {
+        return;
+    }
+    let mut calls_ret = false;
+    for b in f.blocks.values() {
+        for s in &b.stmts {
+            if let Stmt::Call(Some(t), None) = s {
+                if let Some(name) = names.get(t) {
+                    if let Some(ext) = crate::decomp::ext::lookup(name) {
+                        if ext.ret != crate::decomp::ext::CType::Void {
+                            calls_ret = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if calls_ret {
+        f.has_ret = true;
     }
 }

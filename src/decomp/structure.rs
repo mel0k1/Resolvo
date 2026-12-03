@@ -285,7 +285,9 @@ impl<'a> Structurer<'a> {
     }
 
     fn render_loop(&mut self, header: u64, ctx: &LoopCtx) -> Option<u64> {
-        if self.emitted.contains(&header) || !self.blocks.contains_key(&header) || self.depth > MAX_DEPTH
+        if self.emitted.contains(&header)
+            || !self.blocks.contains_key(&header)
+            || self.depth > MAX_DEPTH
         {
             return None;
         }
@@ -351,8 +353,10 @@ impl<'a> Structurer<'a> {
                     self.emit_stmt(s);
                 }
                 let neg = crate::ir::simplify_neg(sc);
-                self.lines
-                    .push(format!("if ({}) break;", crate::decomp::emit::expr_str(&neg)));
+                self.lines.push(format!(
+                    "if ({}) break;",
+                    crate::decomp::emit::expr_str(&neg)
+                ));
                 body_ret = self.render_from(in_body_start, &inner, None);
                 self.depth -= 1;
                 self.lines.push("}".into());
@@ -375,7 +379,9 @@ impl<'a> Structurer<'a> {
         }
         let mut addr = start;
         loop {
-            if Some(addr) == stop || !self.blocks.contains_key(&addr) || self.emitted.contains(&addr)
+            if Some(addr) == stop
+                || !self.blocks.contains_key(&addr)
+                || self.emitted.contains(&addr)
             {
                 return None;
             }
@@ -421,7 +427,12 @@ impl<'a> Structurer<'a> {
                     addr = *t;
                 }
                 Term::Goto(t) => {
-                    if let LoopCtx::InLoop { header, primary_exit, .. } = ctx {
+                    if let LoopCtx::InLoop {
+                        header,
+                        primary_exit,
+                        ..
+                    } = ctx
+                    {
                         if *t == *header {
                             self.lines.push("continue;".into());
                             return None;
@@ -439,7 +450,9 @@ impl<'a> Structurer<'a> {
                     if self.loops.contains_key(t) {
                         let exit = self.render_loop(*t, ctx);
                         match exit {
-                            Some(e) if self.blocks.contains_key(&e) && !self.emitted.contains(&e) => {
+                            Some(e)
+                                if self.blocks.contains_key(&e) && !self.emitted.contains(&e) =>
+                            {
                                 addr = e;
                                 continue;
                             }
@@ -449,8 +462,10 @@ impl<'a> Structurer<'a> {
                     addr = *t;
                 }
                 Term::Switch(idx, cases, def) => {
-                    self.lines
-                        .push(format!("switch ({}) {{", crate::decomp::emit::expr_str(idx)));
+                    self.lines.push(format!(
+                        "switch ({}) {{",
+                        crate::decomp::emit::expr_str(idx)
+                    ));
                     for (v, t) in cases {
                         self.labels.insert(*t);
                         self.lines
@@ -469,10 +484,17 @@ impl<'a> Structurer<'a> {
                         addr = *t;
                         continue;
                     }
-                    if let LoopCtx::InLoop { header, body, primary_exit } = ctx {
+                    if let LoopCtx::InLoop {
+                        header,
+                        body,
+                        primary_exit,
+                    } = ctx
+                    {
                         if *t == *header {
-                            self.lines
-                                .push(format!("if ({}) continue;", crate::decomp::emit::expr_str(c)));
+                            self.lines.push(format!(
+                                "if ({}) continue;",
+                                crate::decomp::emit::expr_str(c)
+                            ));
                             if !body.contains(f) {
                                 return Some(*f);
                             }
@@ -481,8 +503,10 @@ impl<'a> Structurer<'a> {
                         }
                         if *f == *header {
                             let neg = crate::ir::simplify_neg(c.clone());
-                            self.lines
-                                .push(format!("if ({}) continue;", crate::decomp::emit::expr_str(&neg)));
+                            self.lines.push(format!(
+                                "if ({}) continue;",
+                                crate::decomp::emit::expr_str(&neg)
+                            ));
                             if !body.contains(t) {
                                 return Some(*t);
                             }
@@ -493,8 +517,10 @@ impl<'a> Structurer<'a> {
                         let f_out = !body.contains(f);
                         if t_out && !f_out {
                             if Some(*t) == *primary_exit {
-                                self.lines
-                                    .push(format!("if ({}) break;", crate::decomp::emit::expr_str(c)));
+                                self.lines.push(format!(
+                                    "if ({}) break;",
+                                    crate::decomp::emit::expr_str(c)
+                                ));
                                 addr = *f;
                                 continue;
                             } else {
@@ -670,4 +696,3 @@ fn prune_unused_labels(lines: Vec<String>) -> Vec<String> {
     }
     out
 }
-

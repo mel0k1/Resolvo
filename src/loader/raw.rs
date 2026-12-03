@@ -1,4 +1,4 @@
-use super::{Format, Section, SectionFlags, Binary};
+use super::{Binary, Format, Section, SectionFlags};
 
 pub fn parse(data: &[u8], base: u64) -> Result<Binary, String> {
     if data.is_empty() {
@@ -13,7 +13,11 @@ pub fn parse(data: &[u8], base: u64) -> Result<Binary, String> {
             va: base,
             vsize: data.len() as u64,
             bytes: data.to_vec(),
-            flags: SectionFlags { r: true, w: false, x: true },
+            flags: SectionFlags {
+                r: true,
+                w: false,
+                x: true,
+            },
         }],
         symbols: Vec::new(),
     })

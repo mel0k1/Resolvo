@@ -28,10 +28,7 @@ impl Block {
     }
 
     pub fn end_addr(&self) -> u64 {
-        self.insns
-            .last()
-            .map(|i| i.end())
-            .unwrap_or(self.addr)
+        self.insns.last().map(|i| i.end()).unwrap_or(self.addr)
     }
 }
 
@@ -124,7 +121,9 @@ fn detect_jump_table(bin: &Binary, mem: &MemOperand, next_addr: u64) -> Option<(
             }
             mem.disp as u64
         }
-        Some(b) if b.slot == crate::core::RIP_SLOT => (next_addr as i64).wrapping_add(mem.disp) as u64,
+        Some(b) if b.slot == crate::core::RIP_SLOT => {
+            (next_addr as i64).wrapping_add(mem.disp) as u64
+        }
         _ => return None,
     };
     let mut targets = Vec::new();
@@ -145,7 +144,11 @@ fn detect_jump_table(bin: &Binary, mem: &MemOperand, next_addr: u64) -> Option<(
 }
 
 fn resolve_got(bin: &Binary, m: &MemOperand, next: u64) -> Option<u64> {
-    if m.base.map(|b| b.slot == crate::core::RIP_SLOT).unwrap_or(false) && m.index.is_none() {
+    if m.base
+        .map(|b| b.slot == crate::core::RIP_SLOT)
+        .unwrap_or(false)
+        && m.index.is_none()
+    {
         let va = (next as i64).wrapping_add(m.disp) as u64;
         if bin.symbol_at(va).is_some() {
             return Some(va);
@@ -344,9 +347,17 @@ pub fn explore_with(bin: &Binary, syscalls_terminal: bool) -> Program {
         done.insert(addr);
         let f = explore_function(bin, &mut cache, addr, name, syscalls_terminal);
         for t in f.callee_targets() {
-            if !done.contains(&t) {
-                work.push_back((t, bin.name_of(t)));
+            if done.contains(&t) {
+                continue;
             }
+            let imported = bin
+                .symbol_at(t)
+                .map(|s| s.kind == crate::loader::SymKind::Import)
+                .unwrap_or(false);
+            if imported {
+                continue;
+            }
+            work.push_back((t, bin.name_of(t)));
         }
         funcs.push(f);
     }
@@ -422,7 +433,13 @@ mod tests {
         let f = &prog.funcs[0];
         assert_eq!(f.blocks.len(), 3);
         let head = f.blocks.get(&base).unwrap();
-        assert_eq!(head.succs, vec![(EdgeKind::Branch, base + 0x10), (EdgeKind::Fall, base + 0x2)]);
+        assert_eq!(
+            head.succs,
+            vec![
+                (EdgeKind::Branch, base + 0x10),
+                (EdgeKind::Fall, base + 0x2)
+            ]
+        );
         let join = f.blocks.get(&(base + 0x10)).unwrap();
         assert!(join.succs.is_empty());
     }

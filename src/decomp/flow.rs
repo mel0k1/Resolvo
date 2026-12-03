@@ -161,7 +161,11 @@ pub fn simplify(e: &Expr) -> Expr {
                     if ai == Some(0) || bi == Some(0) {
                         return Expr::imm(0, size);
                     }
-                    let full = if size == 8 { -1i64 } else { (1i64 << (size * 8)) - 1 };
+                    let full = if size == 8 {
+                        -1i64
+                    } else {
+                        (1i64 << (size * 8)) - 1
+                    };
                     if ai == Some(full) {
                         return sb;
                     }
@@ -179,7 +183,11 @@ pub fn simplify(e: &Expr) -> Expr {
                     if bi == Some(0) {
                         return sa;
                     }
-                    let full = if size == 8 { -1i64 } else { (1i64 << (size * 8)) - 1 };
+                    let full = if size == 8 {
+                        -1i64
+                    } else {
+                        (1i64 << (size * 8)) - 1
+                    };
                     if (ai == Some(full) || bi == Some(full)) && size == 8 {
                         return Expr::imm(-1, 8);
                     }
@@ -226,7 +234,12 @@ pub fn simplify(e: &Expr) -> Expr {
             }
             Expr::Un(*op, Box::new(sa), *s)
         }
-        Expr::Cast { e, from, to, signed } => {
+        Expr::Cast {
+            e,
+            from,
+            to,
+            signed,
+        } => {
             let se = simplify(e);
             let f = *from;
             let t = *to;
@@ -247,12 +260,28 @@ pub fn simplify(e: &Expr) -> Expr {
                 };
                 return Expr::imm(mask_value(ext, t), t);
             }
-            if let Expr::Cast { e: inner, from: f2, to: _t2, signed: s2 } = &se {
+            if let Expr::Cast {
+                e: inner,
+                from: f2,
+                to: _t2,
+                signed: s2,
+            } = &se
+            {
                 if f2 >= &t || (f2 == &f && s2 == signed) {
-                    return Expr::Cast { e: inner.clone(), from: *f2, to: t, signed: *s2 };
+                    return Expr::Cast {
+                        e: inner.clone(),
+                        from: *f2,
+                        to: t,
+                        signed: *s2,
+                    };
                 }
             }
-            Expr::Cast { e: Box::new(se), from: f, to: t, signed: *signed }
+            Expr::Cast {
+                e: Box::new(se),
+                from: f,
+                to: t,
+                signed: *signed,
+            }
         }
         Expr::Cond { c, a, b } => {
             let sa = simplify(a);
@@ -267,7 +296,10 @@ pub fn simplify(e: &Expr) -> Expr {
                 if matches!(*c, Cond::E | Cond::Ae | Cond::Ge) {
                     return Expr::imm(1, 1);
                 }
-                if matches!(*c, Cond::Ne | Cond::B | Cond::L | Cond::Be | Cond::Le | Cond::A | Cond::G) {
+                if matches!(
+                    *c,
+                    Cond::Ne | Cond::B | Cond::L | Cond::Be | Cond::Le | Cond::A | Cond::G
+                ) {
                     return Expr::imm(0, 1);
                 }
             }
@@ -276,7 +308,11 @@ pub fn simplify(e: &Expr) -> Expr {
                     let _ = (x, xs, y, ys);
                 }
             }
-            Expr::Cond { c: *c, a: Box::new(sa), b: Box::new(sb) }
+            Expr::Cond {
+                c: *c,
+                a: Box::new(sa),
+                b: Box::new(sb),
+            }
         }
     }
 }
@@ -325,7 +361,9 @@ struct Env {
 
 impl Env {
     fn new() -> Env {
-        Env { slots: HashMap::new() }
+        Env {
+            slots: HashMap::new(),
+        }
     }
 
     fn get(&self, slot: u8) -> Val {
@@ -354,7 +392,11 @@ fn eval(e: &Expr, env: &Env) -> Option<i64> {
             Val::Const(c) => {
                 let shift = r.offset as u32 * 8;
                 let bits = r.size as u32 * 8;
-                let m = if bits >= 64 { u64::MAX } else { (1u64 << bits) - 1 };
+                let m = if bits >= 64 {
+                    u64::MAX
+                } else {
+                    (1u64 << bits) - 1
+                };
                 Some(((c as u64) >> shift & m) as i64)
             }
             Val::Copy(src) => {
@@ -367,7 +409,11 @@ fn eval(e: &Expr, env: &Env) -> Option<i64> {
                         Val::Const(c) => {
                             let shift = cur.offset as u32 * 8;
                             let bits = cur.size as u32 * 8;
-                            let m = if bits >= 64 { u64::MAX } else { (1u64 << bits) - 1 };
+                            let m = if bits >= 64 {
+                                u64::MAX
+                            } else {
+                                (1u64 << bits) - 1
+                            };
                             return Some(((c as u64) >> shift & m) as i64);
                         }
                         Val::Copy(next) => cur = next,
@@ -392,7 +438,12 @@ fn eval(e: &Expr, env: &Env) -> Option<i64> {
                 UnOp::Bswap => None,
             }
         }
-        Expr::Cast { e, from, to, signed } => {
+        Expr::Cast {
+            e,
+            from,
+            to,
+            signed,
+        } => {
             let x = eval(e, env)?;
             let ext = if *signed {
                 match from {
@@ -402,7 +453,11 @@ fn eval(e: &Expr, env: &Env) -> Option<i64> {
                     _ => x,
                 }
             } else {
-                let m = if *from == 8 { -1i64 } else { (1i64 << (from * 8)) - 1 };
+                let m = if *from == 8 {
+                    -1i64
+                } else {
+                    (1i64 << (from * 8)) - 1
+                };
                 x & m
             };
             Some(mask_value(ext, *to))
@@ -421,7 +476,11 @@ fn rewrite_vars(e: &mut Expr, env: &Env) {
             if let Val::Const(c) = env.get(r.slot) {
                 let shift = r.offset as u32 * 8;
                 let bits = r.size as u32 * 8;
-                let m = if bits >= 64 { u64::MAX } else { (1u64 << bits) - 1 };
+                let m = if bits >= 64 {
+                    u64::MAX
+                } else {
+                    (1u64 << bits) - 1
+                };
                 let v = ((c as u64) >> shift & m) as i64;
                 *e = Expr::imm(v, r.size);
             } else if let Val::Copy(src) = env.get(r.slot) {
@@ -504,18 +563,16 @@ fn store_masked(c: i64, r: &Reg, env: &Env) -> i64 {
     match r.size {
         8 => c,
         4 => c & 0xffff_ffff,
-        2 | 1 => {
-            match env.get(r.slot) {
-                Val::Const(prev) => {
-                    let lo = r.offset as u32 * 8;
-                    let bits = r.size as u32 * 8;
-                    let m = (1u64 << bits) - 1;
-                    let keep = ((prev as u64) & !(m << lo)) as i64;
-                    keep | (((c as u64) & m) << lo) as i64
-                }
-                _ => c,
+        2 | 1 => match env.get(r.slot) {
+            Val::Const(prev) => {
+                let lo = r.offset as u32 * 8;
+                let bits = r.size as u32 * 8;
+                let m = (1u64 << bits) - 1;
+                let keep = ((prev as u64) & !(m << lo)) as i64;
+                keep | (((c as u64) & m) << lo) as i64
             }
-        }
+            _ => c,
+        },
         _ => c,
     }
 }
@@ -584,7 +641,10 @@ pub fn propagate(f: &mut IRFunction, fold: bool) {
                 Some(old) => {
                     let merged = old.merge(&out_env);
                     let equal = merged.slots.len() == old.slots.len()
-                        && merged.slots.iter().all(|(k, v)| old.slots.get(k) == Some(v));
+                        && merged
+                            .slots
+                            .iter()
+                            .all(|(k, v)| old.slots.get(k) == Some(v));
                     if !equal {
                         envs.insert(*addr, merged);
                         changed = true;
@@ -681,7 +741,11 @@ fn used_slots_mask(e: &Expr, slots: &mut HashMap<u8, u64>) {
     match e {
         Expr::Var(r) => {
             let bits = r.size as u32 * 8;
-            let m = if bits >= 64 { u64::MAX } else { (1u64 << bits) - 1 };
+            let m = if bits >= 64 {
+                u64::MAX
+            } else {
+                (1u64 << bits) - 1
+            };
             let m2 = m << (r.offset as u32 * 8);
             *slots.entry(r.slot).or_insert(0) |= m2;
         }
@@ -713,6 +777,11 @@ fn stmt_uses(s: &Stmt, out: &mut HashMap<u8, u64>) {
             }
             for slot in FLAG_CF..=FLAG_PF {
                 out.insert(slot, 1);
+            }
+        }
+        Stmt::Call(Some(_), _) => {
+            for slot in crate::decomp::types::ABI_SLOTS {
+                out.insert(slot, u64::MAX);
             }
         }
         Stmt::Call(_, _) | Stmt::Nop => {}

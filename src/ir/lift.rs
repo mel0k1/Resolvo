@@ -26,13 +26,38 @@ impl Lifter {
 }
 
 enum FlagCtx {
-    Cmp { a: Expr, b: Expr, s: u8 },
-    Logic { r: Expr },
-    Arith { r: Expr, a: Expr, b: Expr, s: u8, add: bool },
-    Inc { a: Expr, r: Expr, s: u8 },
-    Dec { a: Expr, r: Expr, s: u8 },
-    Neg { a: Expr, s: u8 },
-    Shift { r: Expr },
+    Cmp {
+        a: Expr,
+        b: Expr,
+        s: u8,
+    },
+    Logic {
+        r: Expr,
+    },
+    Arith {
+        r: Expr,
+        a: Expr,
+        b: Expr,
+        s: u8,
+        add: bool,
+    },
+    Inc {
+        a: Expr,
+        r: Expr,
+        s: u8,
+    },
+    Dec {
+        a: Expr,
+        r: Expr,
+        s: u8,
+    },
+    Neg {
+        a: Expr,
+        s: u8,
+    },
+    Shift {
+        r: Expr,
+    },
 }
 
 fn bool_not(e: Expr) -> Expr {
@@ -182,8 +207,16 @@ fn refine(ctx: &FlagCtx, cond: Cond) -> Option<Expr> {
                 Cond::Ne => Some(Expr::cond(Cond::Ne, r.clone(), z)),
                 Cond::S => Some(Expr::cond(Cond::L, r.clone(), z)),
                 Cond::Ns => Some(Expr::cond(Cond::Ge, r.clone(), z)),
-                Cond::O => Some(Expr::cond(Cond::E, a.clone(), Expr::imm(umax_value(*s), *s))),
-                Cond::No => Some(Expr::cond(Cond::Ne, a.clone(), Expr::imm(umax_value(*s), *s))),
+                Cond::O => Some(Expr::cond(
+                    Cond::E,
+                    a.clone(),
+                    Expr::imm(umax_value(*s), *s),
+                )),
+                Cond::No => Some(Expr::cond(
+                    Cond::Ne,
+                    a.clone(),
+                    Expr::imm(umax_value(*s), *s),
+                )),
                 _ => None,
             }
         }
@@ -195,7 +228,11 @@ fn refine(ctx: &FlagCtx, cond: Cond) -> Option<Expr> {
                 Cond::S => Some(Expr::cond(Cond::L, r.clone(), z)),
                 Cond::Ns => Some(Expr::cond(Cond::Ge, r.clone(), z)),
                 Cond::O => Some(Expr::cond(Cond::E, a.clone(), Expr::imm(min_value(*s), *s))),
-                Cond::No => Some(Expr::cond(Cond::Ne, a.clone(), Expr::imm(min_value(*s), *s))),
+                Cond::No => Some(Expr::cond(
+                    Cond::Ne,
+                    a.clone(),
+                    Expr::imm(min_value(*s), *s),
+                )),
                 _ => None,
             }
         }
@@ -286,18 +323,27 @@ fn flag_defs(ctx: &FlagCtx) -> Vec<Stmt> {
         FlagCtx::Inc { a, r, s } => vec![
             Stmt::Set(zf, Expr::cond(Cond::E, r.clone(), Expr::imm(0, *s))),
             Stmt::Set(sf, Expr::cond(Cond::L, r.clone(), Expr::imm(0, *s))),
-            Stmt::Set(of, Expr::cond(Cond::E, a.clone(), Expr::imm(umax_value(*s), *s))),
+            Stmt::Set(
+                of,
+                Expr::cond(Cond::E, a.clone(), Expr::imm(umax_value(*s), *s)),
+            ),
         ],
         FlagCtx::Dec { a, r, s } => vec![
             Stmt::Set(zf, Expr::cond(Cond::E, r.clone(), Expr::imm(0, *s))),
             Stmt::Set(sf, Expr::cond(Cond::L, r.clone(), Expr::imm(0, *s))),
-            Stmt::Set(of, Expr::cond(Cond::E, a.clone(), Expr::imm(min_value(*s), *s))),
+            Stmt::Set(
+                of,
+                Expr::cond(Cond::E, a.clone(), Expr::imm(min_value(*s), *s)),
+            ),
         ],
         FlagCtx::Neg { a, s } => vec![
             Stmt::Set(cf, Expr::cond(Cond::Ne, a.clone(), Expr::imm(0, *s))),
             Stmt::Set(zf, Expr::cond(Cond::E, a.clone(), Expr::imm(0, *s))),
             Stmt::Set(sf, Expr::cond(Cond::L, a.clone(), Expr::imm(0, *s))),
-            Stmt::Set(of, Expr::cond(Cond::E, a.clone(), Expr::imm(min_value(*s), *s))),
+            Stmt::Set(
+                of,
+                Expr::cond(Cond::E, a.clone(), Expr::imm(min_value(*s), *s)),
+            ),
         ],
         FlagCtx::Shift { r } => vec![
             Stmt::Set(cf, Expr::var(flag_reg(FLAG_CF))),
@@ -370,7 +416,12 @@ fn lift_insn(lf: &mut Lifter, insn: &Insn, next: u64) -> Option<FlagCtx> {
             };
             let src = read_operand(&insn.ops[1], next, insn.ops[1].size().max(1));
             let from = src.size();
-            write_target(lf, &insn.ops[0], next, Expr::cast(src, from, dst.size, false));
+            write_target(
+                lf,
+                &insn.ops[0],
+                next,
+                Expr::cast(src, from, dst.size, false),
+            );
             None
         }
         InsnKind::Movsx | InsnKind::Movsxd => {
@@ -380,7 +431,12 @@ fn lift_insn(lf: &mut Lifter, insn: &Insn, next: u64) -> Option<FlagCtx> {
             };
             let src = read_operand(&insn.ops[1], next, insn.ops[1].size().max(1));
             let from = src.size();
-            write_target(lf, &insn.ops[0], next, Expr::cast(src, from, dst.size, true));
+            write_target(
+                lf,
+                &insn.ops[0],
+                next,
+                Expr::cast(src, from, dst.size, true),
+            );
             None
         }
         InsnKind::Lea => {
@@ -524,7 +580,9 @@ fn lift_insn(lf: &mut Lifter, insn: &Insn, next: u64) -> Option<FlagCtx> {
                     }
                     Some(ctx)
                 }
-                None => Some(FlagCtx::Logic { r: Expr::bin(BinOp::And, a, b, size) }),
+                None => Some(FlagCtx::Logic {
+                    r: Expr::bin(BinOp::And, a, b, size),
+                }),
             }
         }
         InsnKind::Not => {
@@ -542,12 +600,18 @@ fn lift_insn(lf: &mut Lifter, insn: &Insn, next: u64) -> Option<FlagCtx> {
                     lf.emit(Stmt::Set(ta, a.clone()));
                     let r = Expr::un(UnOp::Neg, Expr::var(ta), size);
                     lf.emit(Stmt::Set(tr, r));
-                    let ctx = FlagCtx::Neg { a: Expr::var(ta), s: size };
+                    let ctx = FlagCtx::Neg {
+                        a: Expr::var(ta),
+                        s: size,
+                    };
                     for d in flag_defs(&ctx) {
                         lf.emit(d);
                     }
                     write_target(lf, &insn.ops[0], next, Expr::var(tr));
-                    Some(FlagCtx::Neg { a: Expr::var(ta), s: size })
+                    Some(FlagCtx::Neg {
+                        a: Expr::var(ta),
+                        s: size,
+                    })
                 }
                 _ => {
                     let r = Expr::un(UnOp::Neg, a, size);
@@ -622,11 +686,19 @@ fn lift_insn(lf: &mut Lifter, insn: &Insn, next: u64) -> Option<FlagCtx> {
                 Some(tp) => {
                     lf.emit(Stmt::Set(tp, prod));
                     if size <= 4 {
-                        lf.emit(Stmt::Set(Reg::new(0, size), Expr::cast(Expr::var(tp), 8, size, false)));
+                        lf.emit(Stmt::Set(
+                            Reg::new(0, size),
+                            Expr::cast(Expr::var(tp), 8, size, false),
+                        ));
                         lf.emit(Stmt::Set(
                             Reg::new(2, size),
                             Expr::cast(
-                                Expr::bin(BinOp::Shr, Expr::var(tp), Expr::imm(size as i64 * 8, 8), 8),
+                                Expr::bin(
+                                    BinOp::Shr,
+                                    Expr::var(tp),
+                                    Expr::imm(size as i64 * 8, 8),
+                                    8,
+                                ),
                                 8,
                                 size,
                                 false,
@@ -639,7 +711,10 @@ fn lift_insn(lf: &mut Lifter, insn: &Insn, next: u64) -> Option<FlagCtx> {
                 }
                 None => {
                     if size <= 4 {
-                        lf.emit(Stmt::Set(Reg::new(0, size), Expr::cast(prod.clone(), 8, size, false)));
+                        lf.emit(Stmt::Set(
+                            Reg::new(0, size),
+                            Expr::cast(prod.clone(), 8, size, false),
+                        ));
                         lf.emit(Stmt::Raw(insn.to_string()));
                     } else {
                         lf.emit(Stmt::Set(Reg::new(0, 8), prod));
@@ -676,11 +751,19 @@ fn lift_insn(lf: &mut Lifter, insn: &Insn, next: u64) -> Option<FlagCtx> {
                     Some(tp) => {
                         lf.emit(Stmt::Set(tp, prod));
                         if size <= 4 {
-                            lf.emit(Stmt::Set(Reg::new(0, size), Expr::cast(Expr::var(tp), 8, size, true)));
+                            lf.emit(Stmt::Set(
+                                Reg::new(0, size),
+                                Expr::cast(Expr::var(tp), 8, size, true),
+                            ));
                             lf.emit(Stmt::Set(
                                 Reg::new(2, size),
                                 Expr::cast(
-                                    Expr::bin(BinOp::Sar, Expr::var(tp), Expr::imm(size as i64 * 8, 8), 8),
+                                    Expr::bin(
+                                        BinOp::Sar,
+                                        Expr::var(tp),
+                                        Expr::imm(size as i64 * 8, 8),
+                                        8,
+                                    ),
                                     8,
                                     size,
                                     true,
@@ -713,7 +796,10 @@ fn lift_insn(lf: &mut Lifter, insn: &Insn, next: u64) -> Option<FlagCtx> {
                         Reg::new(0, size),
                         Expr::bin(qop, Expr::var(ta), src.clone(), size),
                     ));
-                    lf.emit(Stmt::Set(Reg::new(2, size), Expr::bin(mop, Expr::var(ta), src, size)));
+                    lf.emit(Stmt::Set(
+                        Reg::new(2, size),
+                        Expr::bin(mop, Expr::var(ta), src, size),
+                    ));
                 }
                 None => {
                     lf.emit(Stmt::Raw(insn.to_string()));
@@ -1077,11 +1163,7 @@ pub fn lift_block(block: &Block, sys_term: bool) -> IRBlock {
         }
         ctx = lift_insn(&mut lf, insn, insn.end());
     }
-    let fall = block
-        .insns
-        .last()
-        .map(|i| i.end())
-        .unwrap_or(block.addr);
+    let fall = block.insns.last().map(|i| i.end()).unwrap_or(block.addr);
     IRBlock {
         addr: block.addr,
         stmts: lf.out,
@@ -1137,16 +1219,20 @@ mod tests {
         let prog2 = crate::analysis::explore(&bin);
         let f2 = lift_function(&prog2.funcs[0]);
         let b2 = f2.block(base).unwrap();
-        assert!(matches!(b2.term, Term::Ret(_)), "term={:?} blocks={} flag={}", b2.term, f2.blocks.len(), prog2.syscall_terminal);
+        assert!(
+            matches!(b2.term, Term::Ret(_)),
+            "term={:?} blocks={} flag={}",
+            b2.term,
+            f2.blocks.len(),
+            prog2.syscall_terminal
+        );
         assert!(!prog2.syscall_terminal);
     }
 
     #[test]
     fn cmp_je_refines_to_condition() {
         let base = 0x1000u64;
-        let code = [
-            0x83, 0xf8, 0x05, 0x74, 0x02, 0x31, 0xc0, 0xc3,
-        ];
+        let code = [0x83, 0xf8, 0x05, 0x74, 0x02, 0x31, 0xc0, 0xc3];
         let f = lift_code(&code, base);
         let b = f.block(base).unwrap();
         match &b.term {
@@ -1169,9 +1255,7 @@ mod tests {
     #[test]
     fn test_je_refines_to_zero_check() {
         let base = 0x2000u64;
-        let code = [
-            0x85, 0xc0, 0x74, 0x01, 0x90, 0xc3,
-        ];
+        let code = [0x85, 0xc0, 0x74, 0x01, 0x90, 0xc3];
         let f = lift_code(&code, base);
         let b = f.block(base).unwrap();
         match &b.term {
@@ -1193,9 +1277,7 @@ mod tests {
     #[test]
     fn add_uses_temp_and_refines() {
         let base = 0x3000u64;
-        let code = [
-            0x83, 0xc0, 0x05, 0x7c, 0x01, 0x90, 0xc3,
-        ];
+        let code = [0x83, 0xc0, 0x05, 0x7c, 0x01, 0x90, 0xc3];
         let f = lift_code(&code, base);
         let b = f.block(base).unwrap();
         let mut found_temp = false;
@@ -1220,10 +1302,7 @@ mod tests {
     #[test]
     fn mov_imm_is_sized() {
         let base = 0x4000u64;
-        let code = [
-            0xb8, 0xff, 0xff, 0xff, 0xff,
-            0xc3,
-        ];
+        let code = [0xb8, 0xff, 0xff, 0xff, 0xff, 0xc3];
         let f = lift_code(&code, base);
         let b = f.block(base).unwrap();
         match &b.stmts[0] {
@@ -1238,12 +1317,7 @@ mod tests {
     #[test]
     fn push_pop_sequence() {
         let base = 0x5000u64;
-        let code = [
-            0x55,
-            0x48, 0x89, 0xe5,
-            0x5d,
-            0xc3,
-        ];
+        let code = [0x55, 0x48, 0x89, 0xe5, 0x5d, 0xc3];
         let f = lift_code(&code, base);
         let b = f.block(base).unwrap();
         let mut texts = Vec::new();
@@ -1259,10 +1333,7 @@ mod tests {
     #[test]
     fn rip_relative_resolves_to_imm() {
         let base = 0x6000u64;
-        let code = [
-            0x48, 0x8b, 0x05, 0x07, 0x00, 0x00, 0x00,
-            0xc3,
-        ];
+        let code = [0x48, 0x8b, 0x05, 0x07, 0x00, 0x00, 0x00, 0xc3];
         let f = lift_code(&code, base);
         let b = f.block(base).unwrap();
         match &b.stmts[0] {

@@ -1,14 +1,23 @@
-use super::{rd16, rd32, rd64, cstring, Format, Section, SectionFlags, SymKind, Symbol, Binary};
+use super::{cstring, rd16, rd32, rd64, Binary, Format, Section, SectionFlags, SymKind, Symbol};
 
 fn map_rva(sections: &[Section], rva: u64) -> Option<usize> {
     let s = sections
         .iter()
         .find(|s| rva >= s.va && rva < s.va + s.vsize)?;
     let off = (rva - s.va) as usize;
-    if off < s.bytes.len() { Some(off) } else { None }
+    if off < s.bytes.len() {
+        Some(off)
+    } else {
+        None
+    }
 }
 
-fn parse_exports(data: &[u8], sections: &[Section], dirs_off: usize, image_base: u64) -> Vec<Symbol> {
+fn parse_exports(
+    data: &[u8],
+    sections: &[Section],
+    dirs_off: usize,
+    image_base: u64,
+) -> Vec<Symbol> {
     let mut out = Vec::new();
     let exp_rva = match rd32(data, dirs_off) {
         Ok(v) if v != 0 => v as u64,

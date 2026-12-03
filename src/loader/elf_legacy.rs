@@ -1,4 +1,4 @@
-use super::{rd16, rd32, rd64, Format, Section, SectionFlags, SymKind, Symbol, Binary};
+use super::{rd16, rd32, rd64, Binary, Format, Section, SectionFlags, SymKind, Symbol};
 
 const SHT_SYMTAB: u32 = 2;
 const SHT_DYNSYM: u32 = 11;

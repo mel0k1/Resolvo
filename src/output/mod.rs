@@ -49,15 +49,14 @@ pub fn asm_listing(bin: &Binary, prog: &Program) -> String {
                 out.push_str(&format!("      ; -> {}\n", succ.join(", ")));
             }
             if !b.switch_targets.is_empty() {
-                let targets: Vec<String> = b
-                    .switch_targets
-                    .iter()
-                    .map(|t| format!("0x{t:x}"))
-                    .collect();
                 out.push_str(&format!(
-                    "      ; switch -> {} targets\n",
-                    targets.len()
+                    "      ; switch table 0x{:x} ({} cases):\n",
+                    b.table_base,
+                    b.switch_targets.len()
                 ));
+                for (i, t) in b.switch_targets.iter().enumerate() {
+                    out.push_str(&format!("      ;   {i} -> 0x{t:x}\n"));
+                }
             }
         }
         out.push('\n');
@@ -160,10 +159,7 @@ pub fn json_disasm(bin: &Binary, prog: &Program) -> String {
                     b.table_base
                 ));
             }
-            out.push_str(&format!(
-                ",\n      \"succs\": [{}]\n",
-                succs.join(", ")
-            ));
+            out.push_str(&format!(",\n      \"succs\": [{}]\n", succs.join(", ")));
             out.push_str(if bi + 1 < f.blocks.len() {
                 "      },\n"
             } else {
@@ -321,4 +317,50 @@ pub fn diff_text(diffs: &[crate::deobf::FuncDiff]) -> String {
         ));
     }
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::analysis::explore;
+    use crate::loader::raw;
+
+    #[test]
+    fn switch_table_printed_in_text_listing() {
+        let base = 0x3000u64;
+        let mut code: Vec<u8> = Vec::new();
+        code.extend_from_slice(&[0xff, 0x24, 0xc5]);
+        let table_addr = base + 0x100;
+        code.extend_from_slice(&(table_addr as u32).to_le_bytes());
+        let mut table = Vec::new();
+        let cases = [0x4000u64, 0x4010, 0x4020];
+        for c in cases {
+            table.extend_from_slice(&c.to_le_bytes());
+        }
+        table.push(0);
+        let mut bin_bytes = code;
+        while bin_bytes.len() < 0x100 {
+            bin_bytes.push(0xcc);
+        }
+        bin_bytes.extend_from_slice(&table);
+        while bin_bytes.len() < 0x1030 {
+            bin_bytes.push(0xcc);
+        }
+        let mut case_code = Vec::new();
+        for _ in 0..3 {
+            case_code.push(0xc3);
+            case_code.extend_from_slice(&[0xcc; 0xf]);
+        }
+        bin_bytes.extend_from_slice(&case_code);
+        let bin = raw::parse(&bin_bytes, base).unwrap();
+        let prog = explore(&bin);
+        let text = asm_listing(&bin, &prog);
+        assert!(
+            text.contains(&format!("; switch table 0x{table_addr:x} (3 cases):")),
+            "{text}"
+        );
+        assert!(text.contains(";   0 -> 0x4000"), "{text}");
+        assert!(text.contains(";   1 -> 0x4010"), "{text}");
+        assert!(text.contains(";   2 -> 0x4020"), "{text}");
+    }
 }

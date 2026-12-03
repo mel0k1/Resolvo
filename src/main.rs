@@ -38,7 +38,12 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         let a = &args[i];
         if a.starts_with("--") {
             let name = a.trim_start_matches('-').to_string();
-            if name == "json" || name == "raw" || name == "asm" || name == "diff" || name == "syscalls-exit" {
+            if name == "json"
+                || name == "raw"
+                || name == "asm"
+                || name == "diff"
+                || name == "syscalls-exit"
+            {
                 flags.insert(name, String::new());
                 i += 1;
             } else if i + 1 < args.len() {
@@ -144,13 +149,17 @@ fn iced_len(addr: u64, bytes: &[u8]) -> usize {
     decoder.decode().len()
 }
 
-
 fn run_decomp(bin: &Binary, flags: &BTreeMap<String, String>) {
     let prog = explore_or_exit(bin, flags.contains_key("syscalls-exit"));
     let mut funcs: Vec<resolvo::ir::IRFunction> =
         prog.funcs.iter().map(resolvo::ir::lift_function).collect();
+    let mut sym_names: std::collections::HashMap<u64, String> = std::collections::HashMap::new();
+    for s in &bin.symbols {
+        sym_names.insert(s.addr, s.name.clone());
+    }
     for f in &mut funcs {
         f.has_ret = decomp::types::signature(f).ret;
+        decomp::types::ret_with_ext_calls(f, &sym_names);
     }
     if !flags.contains_key("raw") {
         for f in &mut funcs {
@@ -162,7 +171,11 @@ fn run_decomp(bin: &Binary, flags: &BTreeMap<String, String>) {
         if let Some(t) = target {
             for f in &funcs {
                 if f.addr == t {
-                    out(&decomp::decompile(bin, vec![f.clone()], &Default::default()));
+                    out(&decomp::decompile(
+                        bin,
+                        vec![f.clone()],
+                        &Default::default(),
+                    ));
                     return;
                 }
             }
@@ -203,7 +216,10 @@ fn run_deobf(bin: &Binary, flags: &BTreeMap<String, String>) {
 }
 
 fn run_all(bin: &Binary, flags: &BTreeMap<String, String>) {
-    let out_dir = flags.get("out").cloned().unwrap_or_else(|| "resolvo-out".into());
+    let out_dir = flags
+        .get("out")
+        .cloned()
+        .unwrap_or_else(|| "resolvo-out".into());
     if std::fs::create_dir_all(&out_dir).is_err() {
         eprintln!("error: cannot create {out_dir}");
         exit(2);
@@ -211,18 +227,17 @@ fn run_all(bin: &Binary, flags: &BTreeMap<String, String>) {
     let prog = explore_or_exit(bin, flags.contains_key("syscalls-exit"));
     let passes = deobf::parse_passes(None);
     let (mut funcs, report, _diffs) = deobf::run_on_program(bin, &prog, &passes);
-    std::fs::write(
-        format!("{out_dir}/info.txt"),
-        output::info_text(bin),
-    )
-    .unwrap();
+    std::fs::write(format!("{out_dir}/info.txt"), output::info_text(bin)).unwrap();
     std::fs::write(
         format!("{out_dir}/disasm.txt"),
         output::asm_listing(bin, &prog),
     )
     .unwrap();
-    std::fs::write(format!("{out_dir}/disasm.json"), output::json_disasm(bin, &prog))
-        .unwrap();
+    std::fs::write(
+        format!("{out_dir}/disasm.json"),
+        output::json_disasm(bin, &prog),
+    )
+    .unwrap();
     for f in &mut funcs {
         decomp::run_passes(f);
     }
@@ -231,8 +246,7 @@ fn run_all(bin: &Binary, flags: &BTreeMap<String, String>) {
         decomp::decompile(bin, funcs, &Default::default()),
     )
     .unwrap();
-    std::fs::write(format!("{out_dir}/deobf.txt"), output::report_text(&report))
-        .unwrap();
+    std::fs::write(format!("{out_dir}/deobf.txt"), output::report_text(&report)).unwrap();
     println!("written to {out_dir}/: info.txt disasm.txt disasm.json decomp.c deobf.txt");
 }
 

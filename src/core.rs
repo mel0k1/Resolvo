@@ -18,19 +18,35 @@ pub struct Reg {
 
 impl Reg {
     pub fn new(slot: u8, size: u8) -> Reg {
-        Reg { slot, size, offset: 0 }
+        Reg {
+            slot,
+            size,
+            offset: 0,
+        }
     }
 
     pub fn high(slot: u8) -> Reg {
-        Reg { slot, size: 1, offset: 1 }
+        Reg {
+            slot,
+            size: 1,
+            offset: 1,
+        }
     }
 
     pub fn rip() -> Reg {
-        Reg { slot: RIP_SLOT, size: 8, offset: 0 }
+        Reg {
+            slot: RIP_SLOT,
+            size: 8,
+            offset: 0,
+        }
     }
 
     pub fn flag(id: u8) -> Reg {
-        Reg { slot: id, size: 1, offset: 0 }
+        Reg {
+            slot: id,
+            size: 1,
+            offset: 0,
+        }
     }
 
     pub fn is_flag(self) -> bool {
@@ -385,7 +401,11 @@ impl Insn {
     pub fn is_conditional(&self) -> bool {
         matches!(
             self.kind,
-            InsnKind::Jcc(_) | InsnKind::Loop | InsnKind::Loope | InsnKind::Loopne | InsnKind::Jrcxz
+            InsnKind::Jcc(_)
+                | InsnKind::Loop
+                | InsnKind::Loope
+                | InsnKind::Loopne
+                | InsnKind::Jrcxz
         )
     }
 }

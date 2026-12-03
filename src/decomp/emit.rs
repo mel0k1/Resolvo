@@ -1,6 +1,149 @@
 use crate::core::{reg_name, Cond, Reg};
+use crate::decomp::ext::{self, CType};
+use crate::decomp::structs::{self, FrameInfo};
+use crate::decomp::types::{Sig, ABI_SLOTS};
 use crate::ir::*;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
+
+pub struct CallCtx {
+    pub sigs: HashMap<u64, Sig>,
+}
+
+pub struct CallSig {
+    pub ret: Option<String>,
+    pub args: Vec<String>,
+    pub slots: Vec<u8>,
+    pub varargs: bool,
+}
+
+struct RenderCtx {
+    frame: Option<FrameInfo>,
+    sigs: HashMap<u64, Sig>,
+}
+
+thread_local! {
+    static RENDER: RefCell<RenderCtx> = RefCell::new(RenderCtx {
+        frame: None,
+        sigs: HashMap::new(),
+    });
+}
+
+pub fn with_sigs<T>(sigs: &HashMap<u64, Sig>, f: impl FnOnce() -> T) -> T {
+    RENDER.with(|rc| rc.borrow_mut().sigs = sigs.clone());
+    let out = f();
+    RENDER.with(|rc| rc.borrow_mut().sigs = HashMap::new());
+    out
+}
+
+pub fn call_info(names: &HashMap<u64, String>, t: u64) -> Option<(String, CallSig)> {
+    let name = names.get(&t).cloned()?;
+    if let Some(ext) = ext::lookup(&name) {
+        return Some((
+            name,
+            CallSig {
+                ret: if ext.ret == CType::Void {
+                    None
+                } else {
+                    Some(ext.ret.name().to_string())
+                },
+                args: ext.args.iter().map(|a| a.name().to_string()).collect(),
+                slots: ABI_SLOTS[..ext.args.len()].to_vec(),
+                varargs: ext.varargs,
+            },
+        ));
+    }
+    let sig = RENDER.with(|rc| rc.borrow().sigs.get(&t).cloned())?;
+    Some((
+        name,
+        CallSig {
+            ret: if sig.ret {
+                Some("uint64_t".to_string())
+            } else {
+                None
+            },
+            args: sig.arg_types.iter().map(|a| a.name().to_string()).collect(),
+            slots: sig.args.clone(),
+            varargs: false,
+        },
+    ))
+}
+
+fn call_arg_text(ty: &str, reg: &str) -> String {
+    match ty {
+        "uint64_t" | "size_t" => reg.to_string(),
+        _ if ty.ends_with('*') => format!("({ty}){reg}"),
+        _ => format!("({ty}){reg}"),
+    }
+}
+
+pub fn call_stmt_text(cs: &CallSig, name: &str) -> String {
+    let mut parts: Vec<String> = cs
+        .slots
+        .iter()
+        .zip(cs.args.iter())
+        .map(|(s, ty)| call_arg_text(ty, reg_name(*s, 8, 0)))
+        .collect();
+    if cs.varargs {
+        parts.push("...".to_string());
+    }
+    let arglist = parts.join(", ");
+    match &cs.ret {
+        Some(r) => format!("rax = ({r}){name}({arglist});"),
+        None => format!("{name}({arglist});"),
+    }
+}
+
+pub fn call_proto_text(cs: &CallSig, name: &str) -> String {
+    let mut parts: Vec<String> = cs
+        .slots
+        .iter()
+        .zip(cs.args.iter())
+        .map(|(s, ty)| {
+            let reg = reg_name(*s, 8, 0);
+            if ty.ends_with('*') {
+                format!("{ty}{reg}")
+            } else {
+                format!("{ty} {reg}")
+            }
+        })
+        .collect();
+    if cs.varargs {
+        parts.push("...".to_string());
+    }
+    let ret = cs.ret.clone().unwrap_or_else(|| "void".to_string());
+    format!("{ret} {name}({});", parts.join(", "))
+}
+
+fn field_text_for(addr: &Expr, size: u8) -> Option<String> {
+    let (slot, off) = structs::addr_base(addr)?;
+    RENDER.with(|rc| {
+        let rc = rc.borrow();
+        let fi = rc.frame.as_ref()?;
+        if structs::FRAME_SLOTS.contains(&slot) {
+            let f = fi.locals.get(&off)?;
+            if f.size != size {
+                return None;
+            }
+            Some(structs::local_name(off))
+        } else {
+            let root = *fi.canonical.get(&slot)?;
+            let def = fi.structs.get(&root)?;
+            let f = def.fields.get(&off)?;
+            if f.size != size {
+                return None;
+            }
+            let base = reg_name(slot, 8, 0);
+            let sname = format!("s_{}", reg_name(root, 8, 0));
+            Some(format!(
+                "(({} *){})->{}",
+                sname,
+                base,
+                structs::field_name(off)
+            ))
+        }
+    })
+}
 
 pub fn type_name(size: u8, signed: bool) -> &'static str {
     match (size, signed) {
@@ -85,6 +228,9 @@ fn render(e: &Expr) -> (String, u8) {
         Expr::Imm(v, _) => (imm_str(*v), 100),
         Expr::Var(r) => (var_str(r), 100),
         Expr::Load(addr, size) => {
+            if let Some(t) = field_text_for(addr, *size) {
+                return (t, 95);
+            }
             let a = emit(addr, 0);
             (format!("*({} *)({a})", type_name(*size, false)), 95)
         }
@@ -127,7 +273,12 @@ fn render(e: &Expr) -> (String, u8) {
                 UnOp::Bswap => (format!("bswap{bits}({inner})", bits = (*s as u32) * 8), 95),
             }
         }
-        Expr::Cast { e: inner, to, signed, from: _ } => {
+        Expr::Cast {
+            e: inner,
+            to,
+            signed,
+            from: _,
+        } => {
             let t = type_name(*to, *signed);
             let body = emit(inner, 0);
             (format!("({t})({body})"), 95)
@@ -170,8 +321,11 @@ pub fn stmt_str(s: &Stmt, names: &HashMap<u64, String>) -> String {
     match s {
         Stmt::Set(r, e) => set_line(r, e),
         Stmt::Store(addr, size, val) => {
-            let a = emit(addr, 0);
             let v = emit(val, 0);
+            if let Some(t) = field_text_for(addr, *size) {
+                return format!("{t} = ({v});");
+            }
+            let a = emit(addr, 0);
             format!("*({} *)({a}) = ({v});", type_name(*size, false))
         }
         Stmt::Cmov(c, d, src) => {
@@ -196,7 +350,10 @@ pub fn stmt_str(s: &Stmt, names: &HashMap<u64, String>) -> String {
                 .get(t)
                 .cloned()
                 .unwrap_or_else(|| format!("sub_{t:x}"));
-            format!("{name}();")
+            match call_info(names, *t) {
+                Some((_, cs)) => call_stmt_text(&cs, &name),
+                None => format!("{name}();"),
+            }
         }
         Stmt::Call(None, Some(raw)) => raw.clone(),
         Stmt::Call(_, _) => String::new(),
@@ -238,7 +395,22 @@ fn collect(e: &Expr, regs: &mut HashSet<u8>, flags: &mut HashSet<u8>, temps: &mu
     }
 }
 
-pub fn emit_function(bin: &crate::loader::Binary, f: &IRFunction) -> String {
+pub fn emit_function(bin: &crate::loader::Binary, f: &IRFunction, ctx: &CallCtx) -> String {
+    RENDER.with(|rc| {
+        let mut rc = rc.borrow_mut();
+        rc.frame = Some(structs::infer(f));
+        rc.sigs = ctx.sigs.clone();
+    });
+    let out = emit_function_inner(bin, f);
+    RENDER.with(|rc| {
+        let mut rc = rc.borrow_mut();
+        rc.frame = None;
+        rc.sigs = HashMap::new();
+    });
+    out
+}
+
+fn emit_function_inner(bin: &crate::loader::Binary, f: &IRFunction) -> String {
     let ret_void = !f.has_ret;
     let mut names: HashMap<u64, String> = HashMap::new();
     for s in &bin.symbols {
@@ -281,6 +453,13 @@ pub fn emit_function(bin: &crate::loader::Binary, f: &IRFunction) -> String {
                     }
                     collect(v, &mut regs, &mut flags, &mut temps);
                 }
+                Stmt::Call(Some(t), None) => {
+                    if let Some((_, cs)) = call_info(&names, *t) {
+                        for slot in &cs.slots {
+                            regs.insert(*slot);
+                        }
+                    }
+                }
                 Stmt::Call(_, _) => {}
                 Stmt::Raw(_) | Stmt::Nop => {}
             }
@@ -316,6 +495,38 @@ pub fn emit_function(bin: &crate::loader::Binary, f: &IRFunction) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     out.push_str(&format!("{ret_ty} {fname}({args}) {{\n"));
+    let frame = RENDER.with(|rc| rc.borrow().frame.clone());
+    let mut has_frame_decls = false;
+    if let Some(fi) = &frame {
+        for (root, def) in &fi.structs {
+            let sname = format!("s_{}", reg_name(*root, 8, 0));
+            out.push_str("  typedef struct {\n");
+            for (off, field) in &def.fields {
+                let ty = if field.is_ptr {
+                    "char *".to_string()
+                } else {
+                    type_name(field.size, false).to_string()
+                };
+                out.push_str(&format!("    {ty} {};\n", structs::field_name(*off)));
+            }
+            out.push_str(&format!("  }} {sname};\n"));
+            has_frame_decls = true;
+        }
+        for (off, field) in &fi.locals {
+            let name = structs::local_name(*off);
+            let ty = if field.is_ptr {
+                "char *".to_string()
+            } else {
+                type_name(field.size, false).to_string()
+            };
+            if ty.ends_with('*') {
+                out.push_str(&format!("  {ty}{name};\n"));
+            } else {
+                out.push_str(&format!("  {ty} {name};\n"));
+            }
+            has_frame_decls = true;
+        }
+    }
     let mut sorted_regs: Vec<u8> = regs.into_iter().collect();
     sorted_regs.sort();
     for slot in &sorted_regs {
@@ -324,11 +535,7 @@ pub fn emit_function(bin: &crate::loader::Binary, f: &IRFunction) -> String {
     }
     let mut sorted_temps: BTreeMap<u8, u8> = temps.into_iter().collect();
     for (slot, size) in &sorted_temps {
-        out.push_str(&format!(
-            "  {} t{};\n",
-            type_name(*size, false),
-            slot - 40
-        ));
+        out.push_str(&format!("  {} t{};\n", type_name(*size, false), slot - 40));
     }
     let mut sorted_flags: Vec<u8> = flags.into_iter().collect();
     sorted_flags.sort();
@@ -336,7 +543,11 @@ pub fn emit_function(bin: &crate::loader::Binary, f: &IRFunction) -> String {
         let name = reg_name(*slot, 1, 0);
         out.push_str(&format!("  int {name};\n"));
     }
-    if !sorted_regs.is_empty() || !sorted_temps.is_empty() || !sorted_flags.is_empty() {
+    if !sorted_regs.is_empty()
+        || !sorted_temps.is_empty()
+        || !sorted_flags.is_empty()
+        || has_frame_decls
+    {
         out.push('\n');
     }
     let body = crate::decomp::structure::structure_with_names(f, &names, ret_void);

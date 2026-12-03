@@ -69,7 +69,9 @@ impl Binary {
     }
 
     pub fn section_at(&self, va: u64) -> Option<&Section> {
-        self.sections.iter().find(|s| va >= s.va && va < s.va + s.vsize)
+        self.sections
+            .iter()
+            .find(|s| va >= s.va && va < s.va + s.vsize)
     }
 
     pub fn read(&self, va: u64, n: usize) -> Option<Vec<u8>> {
