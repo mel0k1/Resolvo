@@ -202,6 +202,46 @@ mod tests {
     }
 
     #[test]
+    fn two_level_switch_renders_cases() {
+        let base = 0x3000u64;
+        let b_addr = base + 0x20;
+        let ot = base + 0x40;
+        let mut code: Vec<u8> = Vec::new();
+        code.extend_from_slice(&[0x48, 0x8d, 0x14, 0x85, 0x00, 0x00, 0x00, 0x00]);
+        let rel1 = (ot as i64 - (base + 15) as i64) as i32;
+        code.extend_from_slice(&[0x48, 0x8d, 0x05]);
+        code.extend_from_slice(&rel1.to_le_bytes());
+        code.extend_from_slice(&[0x8b, 0x04, 0x02]);
+        code.extend_from_slice(&[0x48, 0x98]);
+        let rel2 = (b_addr as i64 - (base + 27) as i64) as i32;
+        code.extend_from_slice(&[0x48, 0x8d, 0x15]);
+        code.extend_from_slice(&rel2.to_le_bytes());
+        code.extend_from_slice(&[0x48, 0x01, 0xd0]);
+        code.extend_from_slice(&[0xff, 0xe0]);
+        while code.len() < 0x40 {
+            code.push(0xcc);
+        }
+        for rel in [0i32, 4, 8] {
+            code.extend_from_slice(&rel.to_le_bytes());
+        }
+        code.extend_from_slice(&0x7fff_ffffu32.to_le_bytes());
+        while code.len() < 0x80 {
+            code.push(0xcc);
+        }
+        let mut case_code = Vec::new();
+        for _ in 0..3 {
+            case_code.push(0xc3);
+            case_code.extend_from_slice(&[0xcc; 3]);
+        }
+        code.extend_from_slice(&case_code);
+        let bin = raw::parse(&code, base).unwrap();
+        let c = decompile_bin(&bin);
+        assert!(c.contains("switch ("), "{c}");
+        assert!(c.contains("case 0: goto"), "{c}");
+        assert!(c.contains("case 2: goto"), "{c}");
+    }
+
+    #[test]
     fn extern_call_renders_with_signature() {
         let base = 0x70000u64;
         let mut code: Vec<u8> = Vec::new();

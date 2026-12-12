@@ -20,6 +20,7 @@ pub struct Block {
     pub succs: Vec<(EdgeKind, u64)>,
     pub switch_targets: Vec<u64>,
     pub table_base: u64,
+    pub switch_snap: Option<(u8, Option<u64>)>,
 }
 
 impl Block {
@@ -109,7 +110,35 @@ fn decode_at(bin: &Binary, cache: &mut BTreeMap<u64, Insn>, addr: u64) -> Insn {
     insn
 }
 
-fn detect_jump_table(bin: &Binary, mem: &MemOperand, next_addr: u64) -> Option<(u64, Vec<u64>)> {
+fn last_write_before(insns: &[Insn], slot: u8, k: usize) -> Option<u64> {
+    for i in insns[..k.min(insns.len())].iter().rev() {
+        if matches!(
+            i.kind,
+            InsnKind::Jmp
+                | InsnKind::Jcc(_)
+                | InsnKind::Cmp
+                | InsnKind::Test
+                | InsnKind::Call
+                | InsnKind::Push
+                | InsnKind::Ret
+                | InsnKind::RetImm
+        ) {
+            continue;
+        }
+        if let Some(Operand::Reg(r)) = i.ops.first() {
+            if r.slot == slot {
+                return Some(i.addr);
+            }
+        }
+    }
+    None
+}
+
+fn detect_jump_table(
+    bin: &Binary,
+    mem: &MemOperand,
+    next_addr: u64,
+) -> Option<(u64, Vec<u64>, Option<u8>)> {
     let index = mem.index?;
     if mem.scale != 8 || index.size != 8 {
         return None;
@@ -137,7 +166,7 @@ fn detect_jump_table(bin: &Binary, mem: &MemOperand, next_addr: u64) -> Option<(
         targets.push(t);
     }
     if targets.len() >= 2 && targets.len() < MAX_TABLE_ENTRIES {
-        Some((table, targets))
+        Some((table, targets, Some(index.slot)))
     } else {
         None
     }
@@ -191,7 +220,13 @@ fn tab_resolve_indexed(v: &TabVal) -> Option<(u64, u64)> {
     }
 }
 
-fn tab_targets(bin: &Binary, ot: u64, elem: u64, base: u64) -> Option<(u64, Vec<u64>)> {
+fn tab_targets(
+    bin: &Binary,
+    ot: u64,
+    elem: u64,
+    base: u64,
+    snap: Option<(u8, Option<u64>)>,
+) -> Option<(u64, Vec<u64>, Option<(u8, Option<u64>)>)> {
     let mut targets = Vec::new();
     for i in 0..MAX_TABLE_ENTRIES {
         let Some(raw) = bin.read_u64(ot + (i as u64) * elem) else {
@@ -205,14 +240,20 @@ fn tab_targets(bin: &Binary, ot: u64, elem: u64, base: u64) -> Option<(u64, Vec<
         targets.push(t);
     }
     if targets.len() >= 2 && targets.len() < MAX_TABLE_ENTRIES {
-        Some((ot, targets))
+        Some((ot, targets, snap))
     } else {
         None
     }
 }
 
-fn detect_two_level_table(bin: &Binary, insns: &[Insn], jump: &Operand) -> Option<(u64, Vec<u64>)> {
+fn detect_two_level_table(
+    bin: &Binary,
+    insns: &[Insn],
+    jump: &Operand,
+) -> Option<(u64, Vec<u64>, Option<(u8, Option<u64>)>)> {
     let mut map: HashMap<u8, TabVal> = HashMap::new();
+    let mut idx_slot: Option<u8> = None;
+    let mut idx_pos: usize = 0;
     for i in insns {
         let next = i.addr + i.len as u64;
         if i.kind == InsnKind::Cdqe {
@@ -230,18 +271,28 @@ fn detect_two_level_table(bin: &Binary, insns: &[Insn], jump: &Operand) -> Optio
         };
         let v = match (&i.kind, src) {
             (InsnKind::Lea, Operand::Mem(m)) => match (m.base, m.index) {
-                (None, Some(_)) if m.disp == 0 => TabVal::Scaled(m.scale as u64),
+                (None, Some(_)) if m.disp == 0 => {
+                    idx_slot = m.index.map(|r| r.slot);
+                    idx_pos = insns.iter().position(|x| x.addr == i.addr).unwrap_or(0);
+                    TabVal::Scaled(m.scale as u64)
+                }
                 (Some(b), None) if b.slot == crate::core::RIP_SLOT => {
                     TabVal::Lea((next as i64 + m.disp) as u64)
                 }
                 _ => TabVal::Unknown,
             },
             (InsnKind::Mov, Operand::Mem(m)) => match (m.base, m.index) {
-                (Some(b), Some(idx)) if b.slot != crate::core::RIP_SLOT => TabVal::Load32(
-                    Box::new(tab_val(&map, &b)),
-                    Box::new(tab_val(&map, &idx)),
-                    m.scale as u64,
-                ),
+                (Some(b), Some(ix)) if b.slot != crate::core::RIP_SLOT => {
+                    if m.scale > 1 {
+                        idx_slot = Some(ix.slot);
+                        idx_pos = insns.iter().position(|x| x.addr == i.addr).unwrap_or(0);
+                    }
+                    TabVal::Load32(
+                        Box::new(tab_val(&map, &b)),
+                        Box::new(tab_val(&map, &ix)),
+                        m.scale as u64,
+                    )
+                }
                 _ => TabVal::Unknown,
             },
             (InsnKind::Mov | InsnKind::Movzx, Operand::Reg(s)) => tab_val(&map, s),
@@ -285,12 +336,14 @@ fn detect_two_level_table(bin: &Binary, insns: &[Insn], jump: &Operand) -> Optio
             } else {
                 y
             };
+            let snap = idx_slot.map(|s| (s, last_write_before(insns, s, idx_pos)));
             let (ot, elem) = tab_resolve_indexed(indexed)?;
-            tab_targets(bin, ot, elem, base)
+            tab_targets(bin, ot, elem, base, snap)
         }
         (other, Some(b)) => {
+            let snap = idx_slot.map(|s| (s, last_write_before(insns, s, idx_pos)));
             let (ot, elem) = tab_resolve_indexed(other)?;
-            tab_targets(bin, ot, elem, b)
+            tab_targets(bin, ot, elem, b, snap)
         }
         _ => None,
     }
@@ -348,7 +401,7 @@ fn explore_function(
             .unwrap_or(false);
         if split_needed {
             let (&baddr, _) = blocks.range(..addr).next_back().unwrap();
-            let (tail, orig_succs, orig_switch) = {
+            let (tail, orig_succs, orig_switch, orig_idx) = {
                 let b = blocks.get_mut(&baddr).unwrap();
                 let idx = b
                     .insns
@@ -356,12 +409,13 @@ fn explore_function(
                     .position(|i| i.addr == addr)
                     .unwrap_or(usize::MAX);
                 if idx == usize::MAX {
-                    (Vec::new(), Vec::new(), Vec::new())
+                    (Vec::new(), Vec::new(), Vec::new(), None)
                 } else {
                     let tail = b.insns.split_off(idx);
                     let orig_succs = std::mem::take(&mut b.succs);
                     let orig_switch = std::mem::take(&mut b.switch_targets);
-                    (tail, orig_succs, orig_switch)
+                    let orig_idx = std::mem::take(&mut b.switch_snap);
+                    (tail, orig_succs, orig_switch, orig_idx)
                 }
             };
             if !tail.is_empty() {
@@ -373,6 +427,7 @@ fn explore_function(
                         succs: orig_succs,
                         switch_targets: orig_switch,
                         table_base: 0,
+                        switch_snap: orig_idx,
                     },
                 );
                 let b = blocks.get_mut(&baddr).unwrap();
@@ -393,6 +448,7 @@ fn explore_function(
             succs: Vec::new(),
             switch_targets: Vec::new(),
             table_base: 0,
+            switch_snap: None,
         };
         let mut p = addr;
         loop {
@@ -415,24 +471,32 @@ fn explore_function(
                         block.succs.push((EdgeKind::Jump, *t as u64));
                     } else {
                         let detected = match insn.ops.first() {
-                            Some(Operand::Mem(m)) => {
-                                detect_jump_table(bin, m, next).or_else(|| {
+                            Some(Operand::Mem(m)) => detect_jump_table(bin, m, next)
+                                .map(|(t, ts, slot)| {
+                                    let k = block.insns.len().saturating_sub(1);
+                                    (
+                                        t,
+                                        ts,
+                                        slot.map(|s| (s, last_write_before(&block.insns, s, k))),
+                                    )
+                                })
+                                .or_else(|| {
                                     detect_two_level_table(
                                         bin,
                                         &block.insns,
                                         insn.ops.first().unwrap(),
                                     )
-                                })
-                            }
+                                }),
                             Some(Operand::Reg(_)) => {
                                 detect_two_level_table(bin, &block.insns, insn.ops.first().unwrap())
                             }
                             _ => None,
                         };
                         match detected {
-                            Some((table, targets)) => {
+                            Some((table, targets, idx)) => {
                                 block.switch_targets = targets.clone();
                                 block.table_base = table;
+                                block.switch_snap = idx;
                                 for t in targets {
                                     queued.insert(t);
                                     leaders.push(t);
@@ -538,6 +602,7 @@ pub fn explore_with(bin: &Binary, syscalls_terminal: bool) -> Program {
 mod tests {
     use super::*;
     use crate::core::Cond;
+    use crate::ir::{Expr, Term};
 
     fn push_imm32(v: u32) -> Vec<u8> {
         let mut b = vec![0x68u8];
@@ -689,6 +754,18 @@ mod tests {
         assert_eq!(head.switch_targets, vec![b_addr, b_addr + 4, b_addr + 8]);
         assert_eq!(head.table_base, ot);
         assert!(!f.has_indirect);
+        let ir = crate::ir::lift_function(f);
+        let head_ir = ir.blocks.get(&base).unwrap();
+        match &head_ir.term {
+            Term::Switch(idx, cases, def) => {
+                assert!(matches!(idx, Expr::Var(_)));
+                assert_eq!(cases.len(), 3);
+                assert_eq!(cases[0], (0, b_addr));
+                assert_eq!(cases[2], (2, b_addr + 8));
+                assert!(def.is_none());
+            }
+            t => panic!("expected switch term, got {t:?}"),
+        }
     }
 
     #[test]

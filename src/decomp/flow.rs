@@ -537,15 +537,29 @@ fn update_env(s: &Stmt, env: &mut Env) {
                     _ => Val::Unknown,
                 },
             };
+            env.slots.retain(|_, val| match val {
+                Val::Copy(src) => src.slot != r.slot,
+                Val::Const(_) | Val::Unknown => true,
+            });
             if v == Val::Unknown {
                 env.kill(def_slot(r));
             } else {
                 env.slots.insert(def_slot(r), v);
             }
         }
-        Stmt::Cmov(_, d, _) => env.kill(def_slot(d)),
+        Stmt::Cmov(_, d, _) => {
+            env.slots.retain(|_, val| match val {
+                Val::Copy(src) => src.slot != d.slot,
+                Val::Const(_) | Val::Unknown => true,
+            });
+            env.kill(def_slot(d));
+        }
         Stmt::Call(_, _) => {
             for slot in [0u8, 1, 2, 6, 7, 8, 9, 10, 11] {
+                env.slots.retain(|_, val| match val {
+                    Val::Copy(src) => src.slot != slot,
+                    Val::Const(_) | Val::Unknown => true,
+                });
                 env.kill(slot);
             }
             for slot in FLAG_CF..=FLAG_PF {

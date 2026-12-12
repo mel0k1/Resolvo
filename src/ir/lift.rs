@@ -1074,6 +1074,17 @@ pub fn lift_block(block: &Block, sys_term: bool) -> IRBlock {
         temp_count: 0,
     };
     let mut ctx: Option<FlagCtx> = None;
+    let mut snap_tmp: Option<Reg> = None;
+    if !block.switch_targets.is_empty() {
+        if let Some((slot, snap_at)) = block.switch_snap {
+            if snap_at.is_none() {
+                if let Some(t) = lf.temp(8) {
+                    lf.emit(Stmt::Set(t, Expr::var(Reg::new(slot, 8))));
+                    snap_tmp = Some(t);
+                }
+            }
+        }
+    }
     for insn in &block.insns {
         match &insn.kind {
             InsnKind::Jcc(c) => {
@@ -1129,6 +1140,25 @@ pub fn lift_block(block: &Block, sys_term: bool) -> IRBlock {
                         term: Term::Goto(*t as u64),
                     };
                 }
+                if !block.switch_targets.is_empty() {
+                    if let Some((slot, _)) = block.switch_snap {
+                        let idx = match snap_tmp {
+                            Some(t) => Expr::var(t),
+                            None => Expr::var(Reg::new(slot, 8)),
+                        };
+                        let cases = block
+                            .switch_targets
+                            .iter()
+                            .enumerate()
+                            .map(|(i, t)| (i as i64, *t))
+                            .collect();
+                        return IRBlock {
+                            addr: block.addr,
+                            stmts: lf.out,
+                            term: Term::Switch(idx, cases, None),
+                        };
+                    }
+                }
                 return IRBlock {
                     addr: block.addr,
                     stmts: lf.out,
@@ -1162,6 +1192,16 @@ pub fn lift_block(block: &Block, sys_term: bool) -> IRBlock {
             _ => {}
         }
         ctx = lift_insn(&mut lf, insn, insn.end());
+        if snap_tmp.is_none() {
+            if let Some((slot, Some(sa))) = block.switch_snap {
+                if insn.addr == sa {
+                    if let Some(t) = lf.temp(8) {
+                        lf.emit(Stmt::Set(t, Expr::var(Reg::new(slot, 8))));
+                        snap_tmp = Some(t);
+                    }
+                }
+            }
+        }
     }
     let fall = block.insns.last().map(|i| i.end()).unwrap_or(block.addr);
     IRBlock {
