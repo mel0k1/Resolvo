@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub struct CallCtx {
     pub sigs: HashMap<u64, Sig>,
+    pub strings: HashMap<u64, String>,
 }
 
 pub struct CallSig {
@@ -20,19 +21,53 @@ pub struct CallSig {
 struct RenderCtx {
     frame: Option<FrameInfo>,
     sigs: HashMap<u64, Sig>,
+    strings: HashMap<u64, String>,
 }
 
 thread_local! {
     static RENDER: RefCell<RenderCtx> = RefCell::new(RenderCtx {
         frame: None,
         sigs: HashMap::new(),
+        strings: HashMap::new(),
     });
+}
+
+fn c_escape(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+pub fn string_literal_at(v: i64) -> Option<String> {
+    let addr = u64::try_from(v).ok()?;
+    RENDER.with(|rc| {
+        rc.borrow()
+            .strings
+            .get(&addr)
+            .map(|s| format!("\"{}\"", c_escape(s)))
+    })
 }
 
 pub fn with_sigs<T>(sigs: &HashMap<u64, Sig>, f: impl FnOnce() -> T) -> T {
     RENDER.with(|rc| rc.borrow_mut().sigs = sigs.clone());
     let out = f();
     RENDER.with(|rc| rc.borrow_mut().sigs = HashMap::new());
+    out
+}
+
+pub fn with_strings<T>(strings: &HashMap<u64, String>, f: impl FnOnce() -> T) -> T {
+    RENDER.with(|rc| rc.borrow_mut().strings = strings.clone());
+    let out = f();
+    RENDER.with(|rc| rc.borrow_mut().strings = HashMap::new());
     out
 }
 
@@ -225,7 +260,13 @@ fn emit(e: &Expr, min_prec: u8) -> String {
 
 fn render(e: &Expr) -> (String, u8) {
     match e {
-        Expr::Imm(v, _) => (imm_str(*v), 100),
+        Expr::Imm(v, _) => {
+            if let Some(s) = string_literal_at(*v) {
+                (s, 100)
+            } else {
+                (imm_str(*v), 100)
+            }
+        }
         Expr::Var(r) => (var_str(r), 100),
         Expr::Load(addr, size) => {
             if let Some(t) = field_text_for(addr, *size) {
@@ -400,12 +441,14 @@ pub fn emit_function(bin: &crate::loader::Binary, f: &IRFunction, ctx: &CallCtx)
         let mut rc = rc.borrow_mut();
         rc.frame = Some(structs::infer(f));
         rc.sigs = ctx.sigs.clone();
+        rc.strings = ctx.strings.clone();
     });
     let out = emit_function_inner(bin, f);
     RENDER.with(|rc| {
         let mut rc = rc.borrow_mut();
         rc.frame = None;
         rc.sigs = HashMap::new();
+        rc.strings = HashMap::new();
     });
     out
 }

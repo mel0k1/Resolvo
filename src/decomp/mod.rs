@@ -37,14 +37,46 @@ pub fn run_passes(f: &mut IRFunction) {
     flow::dead_code(f);
 }
 
-pub fn build_call_ctx(funcs: &[IRFunction]) -> emit::CallCtx {
+pub fn string_literals(bin: &Binary) -> HashMap<u64, String> {
+    let mut out = HashMap::new();
+    for sec in &bin.sections {
+        if !sec.flags.r {
+            continue;
+        }
+        let bytes = &sec.bytes;
+        let mut run: Option<usize> = None;
+        for (i, b) in bytes.iter().enumerate() {
+            let printable = (0x20..=0x7e).contains(b);
+            if printable {
+                if run.is_none() {
+                    run = Some(i);
+                }
+                continue;
+            }
+            if let Some(s) = run {
+                if *b == 0 && i - s >= 3 && i - s <= 4096 {
+                    let text = String::from_utf8_lossy(&bytes[s..i]).to_string();
+                    out.insert(sec.va + s as u64, text);
+                    if out.len() >= 4096 {
+                        return out;
+                    }
+                }
+                run = None;
+            }
+        }
+    }
+    out
+}
+
+pub fn build_call_ctx(bin: &Binary, funcs: &[IRFunction]) -> emit::CallCtx {
     let mut sigs = HashMap::new();
     for f in funcs {
         let mut s = types::signature(f);
         s.ret = f.has_ret;
         sigs.insert(f.addr, s);
     }
-    emit::CallCtx { sigs }
+    let strings = string_literals(bin);
+    emit::CallCtx { sigs, strings }
 }
 
 fn prototypes(bin: &Binary, funcs: &[IRFunction], ctx: &emit::CallCtx) -> String {
@@ -93,7 +125,7 @@ pub fn decompile_bin(bin: &Binary) -> String {
         types::ret_with_ext_calls(f, &names);
         run_passes(f);
     }
-    let ctx = build_call_ctx(&funcs);
+    let ctx = build_call_ctx(bin, &funcs);
     let mut out = String::new();
     out.push_str("#include <stdint.h>\n\n");
     out.push_str(&prototypes(bin, &funcs, &ctx));
@@ -106,7 +138,7 @@ pub fn decompile_bin(bin: &Binary) -> String {
 
 pub fn decompile(bin: &Binary, funcs: Vec<IRFunction>, opts: &DecompOptions) -> String {
     let _ = opts;
-    let ctx = build_call_ctx(&funcs);
+    let ctx = build_call_ctx(bin, &funcs);
     let mut out = String::new();
     out.push_str("#include <stdint.h>\n\n");
     out.push_str(&prototypes(bin, &funcs, &ctx));
@@ -239,6 +271,33 @@ mod tests {
         assert!(c.contains("switch ("), "{c}");
         assert!(c.contains("case 0: goto"), "{c}");
         assert!(c.contains("case 2: goto"), "{c}");
+    }
+
+    #[test]
+    fn string_literals_render_in_output() {
+        let base = 0x73000u64;
+        let mut code: Vec<u8> = Vec::new();
+        let rel = (0x10i64 - 7) as i32;
+        code.extend_from_slice(&[0x48, 0x8d, 0x3d]);
+        code.extend_from_slice(&rel.to_le_bytes());
+        code.extend_from_slice(&[0xe8]);
+        let crel = 0x60000i64 - (base + 12) as i64;
+        code.extend_from_slice(&(crel as i32).to_le_bytes());
+        code.extend_from_slice(&[0xc3]);
+        while code.len() < 0x10 {
+            code.push(0x90);
+        }
+        code.extend_from_slice(b"hi there\0");
+        let mut bin = raw::parse(&code, base).unwrap();
+        bin.symbols.push(crate::loader::Symbol {
+            name: "strlen".to_string(),
+            addr: 0x60000,
+            size: 0,
+            kind: crate::loader::SymKind::Import,
+        });
+        let c = decompile_bin(&bin);
+        assert!(c.contains("rdi = \"hi there\";"), "{c}");
+        assert!(c.contains("strlen((const char *)rdi)"), "{c}");
     }
 
     #[test]
