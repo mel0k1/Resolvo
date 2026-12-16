@@ -94,6 +94,20 @@ fn section(text: &str, name: &str) -> String {
     panic!("function {name} missing from output");
 }
 
+fn bad_dump(path: &Path) -> String {
+    let bin = match Binary::load(path.to_str().unwrap(), 0) {
+        Ok(b) => b,
+        Err(e) => return format!("reload failed: {e}"),
+    };
+    let prog = explore(&bin);
+    resolvo::output::asm_listing(&bin, &prog)
+        .lines()
+        .filter(|l| l.contains("(bad)"))
+        .take(8)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn run_corpus(opt: &str) {
     let cc = match find_cc() {
         Some(c) => c,
@@ -132,7 +146,8 @@ fn run_corpus(opt: &str) {
     let vs = section(&text, "vec_sum");
     assert!(
         vs.contains("while") || vs.contains("for") || vs.contains("goto"),
-        "{opt}: vec_sum loop not structured: {vs}"
+        "{opt}: vec_sum loop not structured: {vs}\n\nbad insns:\n{}",
+        bad_dump(&so)
     );
 
     let poly = section(&text, "poly");
