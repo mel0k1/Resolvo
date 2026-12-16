@@ -1,5 +1,7 @@
 # Resolvo
 
+[![ci](https://github.com/mel0k1/Resolvo/actions/workflows/ci.yml/badge.svg)](https://github.com/mel0k1/Resolvo/actions/workflows/ci.yml)
+
 Static analysis tool for x86-64 binaries: disassembler, decompiler and deobfuscator in one CLI.
 
 Resolvo reads PE32+ and ELF64 images as well as flat raw files, decodes machine code with a built-in x86-64 decoder, discovers functions and their control flow graphs by recursive descent, lifts instructions into an intermediate representation with exact sub-register semantics and symbolic flags, and emits pseudo-C. Deobfuscation passes run on the CFG and IR before code generation, so the decompiler prints the cleaned-up program rather than the obfuscated one.
@@ -80,6 +82,8 @@ cargo test
 ```
 
 Unit tests cover the decoder against hand-assembled encodings, the loaders against minimal crafted images, the lifter against sub-register and flag semantics, and the structurer against CFG patterns. Integration tests run the whole pipeline on bytes assembled in code.
+
+Development plans and priorities live in [ROADMAP.md](ROADMAP.md).
 
 ## License
 
