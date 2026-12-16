@@ -259,6 +259,9 @@ fn walk_stmts(
                     defs.remove(&0);
                 }
             }
+            Stmt::Op(r, _) => {
+                defs.insert(r.slot);
+            }
             _ => {}
         }
     }

@@ -147,6 +147,7 @@ pub enum Stmt {
     Store(Expr, u8, Expr),
     Call(Option<u64>, Option<String>),
     Cmov(Expr, Reg, Expr),
+    Op(Reg, String),
     Raw(String),
     Nop,
 }

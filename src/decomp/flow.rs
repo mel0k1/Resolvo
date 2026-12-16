@@ -567,6 +567,9 @@ fn update_env(s: &Stmt, env: &mut Env) {
         Stmt::Raw(_) => {
             env.slots.clear();
         }
+        Stmt::Op(_, _) => {
+            env.slots.clear();
+        }
         Stmt::Store(_, _, _) | Stmt::Nop => {}
     }
 }
@@ -781,6 +784,14 @@ fn stmt_uses(s: &Stmt, out: &mut HashMap<u8, u64>) {
             used_slots_mask(v, out);
         }
         Stmt::Raw(_) => {
+            for slot in 0..16u8 {
+                out.insert(slot, u64::MAX);
+            }
+            for slot in FLAG_CF..=FLAG_PF {
+                out.insert(slot, 1);
+            }
+        }
+        Stmt::Op(_, _) => {
             for slot in 0..16u8 {
                 out.insert(slot, u64::MAX);
             }

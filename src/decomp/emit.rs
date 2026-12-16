@@ -365,6 +365,7 @@ fn set_line(r: &Reg, e: &Expr) -> String {
 pub fn stmt_str(s: &Stmt, names: &HashMap<u64, String>) -> String {
     match s {
         Stmt::Set(r, e) => set_line(r, e),
+        Stmt::Op(r, t) => format!("{} = {t};", var_str(r)),
         Stmt::Store(addr, size, val) => {
             let v = emit(val, 0);
             if let Some(t) = field_text_for(addr, *size) {
@@ -416,6 +417,9 @@ pub fn stmt_str(s: &Stmt, names: &HashMap<u64, String>) -> String {
 fn collect(e: &Expr, regs: &mut HashSet<u8>, flags: &mut HashSet<u8>, temps: &mut HashMap<u8, u8>) {
     match e {
         Expr::Var(r) => {
+            if r.slot >= crate::core::XMM_BASE {
+                return;
+            }
             if r.slot >= 40 {
                 let cur = temps.entry(r.slot).or_insert(0);
                 *cur = (*cur).max(r.size);
@@ -458,6 +462,29 @@ pub fn emit_function(bin: &crate::loader::Binary, f: &IRFunction, ctx: &CallCtx)
 }
 
 fn emit_function_inner(bin: &crate::loader::Binary, f: &IRFunction) -> String {
+    let mut f = f.clone();
+    let mut rax_def = false;
+    let mut xmm0_def = false;
+    for b in f.blocks.values() {
+        for s in &b.stmts {
+            match s {
+                Stmt::Set(r, _) | Stmt::Op(r, _) if r.slot == 0 => rax_def = true,
+                Stmt::Set(r, _) | Stmt::Op(r, _) if r.slot == crate::core::XMM_BASE => {
+                    xmm0_def = true
+                }
+                _ => {}
+            }
+        }
+    }
+    if !rax_def && xmm0_def {
+        for b in f.blocks.values_mut() {
+            if let Term::Ret(Some(Expr::Var(r))) = &mut b.term {
+                if r.slot == 0 {
+                    *r = crate::core::Reg::new(crate::core::XMM_BASE, 16);
+                }
+            }
+        }
+    }
     let ret_void = !f.has_ret;
     let mut names: HashMap<u64, String> = HashMap::new();
     for s in &bin.symbols {
@@ -476,15 +503,24 @@ fn emit_function_inner(bin: &crate::loader::Binary, f: &IRFunction) -> String {
         for s in &b.stmts {
             match s {
                 Stmt::Set(r, e) => {
-                    if r.slot >= 40 {
-                        let cur = temps.entry(r.slot).or_insert(0);
-                        *cur = (*cur).max(r.size);
-                    } else if r.is_flag() {
-                        flags.insert(r.slot);
-                    } else if r.slot < 16 {
-                        regs.insert(r.slot);
+                    if r.slot < crate::core::XMM_BASE {
+                        if r.slot >= 40 {
+                            let cur = temps.entry(r.slot).or_insert(0);
+                            *cur = (*cur).max(r.size);
+                        } else if r.is_flag() {
+                            flags.insert(r.slot);
+                        } else if r.slot < 16 {
+                            regs.insert(r.slot);
+                        }
                     }
                     collect(e, &mut regs, &mut flags, &mut temps);
+                }
+                Stmt::Op(r, _) => {
+                    if r.slot < 16 {
+                        regs.insert(r.slot);
+                    } else if r.is_flag() {
+                        flags.insert(r.slot);
+                    }
                 }
                 Stmt::Store(a, _, v) => {
                     collect(a, &mut regs, &mut flags, &mut temps);
@@ -519,7 +555,7 @@ fn emit_function_inner(bin: &crate::loader::Binary, f: &IRFunction) -> String {
         }
     }
 
-    let sig = crate::decomp::types::signature(f);
+    let sig = crate::decomp::types::signature(&f);
     let mut out = String::new();
     let ret_ty = if ret_void {
         "void".to_string()
@@ -597,7 +633,7 @@ fn emit_function_inner(bin: &crate::loader::Binary, f: &IRFunction) -> String {
     {
         out.push('\n');
     }
-    let body = crate::decomp::structure::structure_with_names(f, &names, ret_void);
+    let body = crate::decomp::structure::structure_with_names(&f, &names, ret_void);
     for line in &body {
         if line.is_empty() {
             continue;

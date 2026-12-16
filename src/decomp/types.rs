@@ -186,7 +186,18 @@ pub fn signature(f: &IRFunction) -> Sig {
                     if r.slot < 32 {
                         defined.insert(r.slot);
                     }
-                    if r.slot == 0 {
+                    if r.slot == 0 || r.slot == crate::core::XMM_BASE {
+                        ret = true;
+                    }
+                }
+                Stmt::Op(r, _) => {
+                    if r.slot < 32 {
+                        defined.insert(r.slot);
+                        if r.slot == 0 {
+                            ret = true;
+                        }
+                    }
+                    if r.slot == crate::core::XMM_BASE {
                         ret = true;
                     }
                 }

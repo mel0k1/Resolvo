@@ -482,7 +482,17 @@ fn lift_insn(lf: &mut Lifter, insn: &Insn, next: u64) -> Option<FlagCtx> {
             None
         }
         InsnKind::Sse(_) => {
-            lf.emit(Stmt::Raw(insn.to_string()));
+            if let Operand::Reg(d) = &insn.ops[0] {
+                let mnem = insn.kind.mnemonic();
+                let args = insn.ops[1..]
+                    .iter()
+                    .map(|o| o.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                lf.emit(Stmt::Op(*d, format!("{mnem} {args}")));
+            } else {
+                lf.emit(Stmt::Raw(insn.to_string()));
+            }
             None
         }
         InsnKind::Lea => {
