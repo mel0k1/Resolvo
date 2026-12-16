@@ -8,6 +8,7 @@ pub const FLAG_SF: u8 = 34;
 pub const FLAG_OF: u8 = 35;
 pub const FLAG_PF: u8 = 36;
 pub const FLAG_AF: u8 = 37;
+pub const XMM_BASE: u8 = 64;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub struct Reg {
@@ -81,6 +82,13 @@ pub fn reg_name(slot: u8, size: u8, offset: u8) -> &'static str {
         "t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9", "t10", "t11", "t12", "t13",
         "t14", "t15",
     ];
+    if slot >= XMM_BASE {
+        const NX: [&str; 16] = [
+            "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9",
+            "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15",
+        ];
+        return NX[(slot - XMM_BASE) as usize];
+    }
     if slot >= 40 {
         return NT[(slot - 40) as usize];
     }
@@ -279,6 +287,15 @@ pub enum InsnKind {
     Cwde,
     Cdq,
     Cqo,
+    Movss,
+    Movsd,
+    Movaps,
+    Movapd,
+    Movups,
+    Movupd,
+    Xorps,
+    Pxor,
+    Sse(String),
 }
 
 impl InsnKind {
@@ -356,6 +373,15 @@ impl InsnKind {
             InsnKind::Cwde => "cwde".into(),
             InsnKind::Cdq => "cdq".into(),
             InsnKind::Cqo => "cqo".into(),
+            InsnKind::Movss => "movss".into(),
+            InsnKind::Movsd => "movsd".into(),
+            InsnKind::Movaps => "movaps".into(),
+            InsnKind::Movapd => "movapd".into(),
+            InsnKind::Movups => "movups".into(),
+            InsnKind::Movupd => "movupd".into(),
+            InsnKind::Xorps => "xorps".into(),
+            InsnKind::Pxor => "pxor".into(),
+            InsnKind::Sse(m) => m.clone(),
         }
     }
 }
@@ -416,6 +442,7 @@ pub fn size_word(size: u8) -> &'static str {
         2 => "word",
         4 => "dword",
         8 => "qword",
+        16 => "xmmword",
         _ => "",
     }
 }
@@ -426,6 +453,7 @@ pub fn size_prefix(size: u8) -> &'static str {
         2 => "word ptr",
         4 => "dword ptr",
         8 => "qword ptr",
+        16 => "xmmword ptr",
         _ => "",
     }
 }

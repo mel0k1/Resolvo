@@ -188,6 +188,8 @@ pub fn type_name(size: u8, signed: bool) -> &'static str {
         (2, true) => "int16_t",
         (4, false) => "uint32_t",
         (4, true) => "int32_t",
+        (16, false) => "__m128",
+        (16, true) => "__m128",
         (_, false) => "uint64_t",
         (_, true) => "int64_t",
     }

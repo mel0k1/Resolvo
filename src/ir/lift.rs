@@ -437,6 +437,42 @@ fn lift_insn(lf: &mut Lifter, insn: &Insn, next: u64) -> Option<FlagCtx> {
             );
             None
         }
+        InsnKind::Movss
+        | InsnKind::Movsd
+        | InsnKind::Movaps
+        | InsnKind::Movapd
+        | InsnKind::Movups
+        | InsnKind::Movupd => {
+            match (&insn.ops[0], &insn.ops[1]) {
+                (Operand::Reg(d), src) => {
+                    let val = read_operand(src, next, src.size().max(1));
+                    lf.emit(Stmt::Set(*d, val));
+                }
+                (dst @ Operand::Mem(_), Operand::Reg(s)) => {
+                    write_target(lf, dst, next, Expr::var(*s));
+                }
+                _ => lf.emit(Stmt::Raw(insn.to_string())),
+            }
+            None
+        }
+        InsnKind::Pxor | InsnKind::Xorps => {
+            match (&insn.ops[0], &insn.ops[1]) {
+                (Operand::Reg(d), Operand::Reg(s)) if d == s => {
+                    lf.emit(Stmt::Set(*d, Expr::imm(0, 16)));
+                }
+                (Operand::Reg(d), src) => {
+                    let v = read_operand(src, next, src.size().max(1));
+                    let cur = Expr::var(*d);
+                    lf.emit(Stmt::Set(*d, Expr::bin(BinOp::Xor, cur, v, 16)));
+                }
+                _ => lf.emit(Stmt::Raw(insn.to_string())),
+            }
+            None
+        }
+        InsnKind::Sse(_) => {
+            lf.emit(Stmt::Raw(insn.to_string()));
+            None
+        }
         InsnKind::Lea => {
             let dst = match &insn.ops[0] {
                 Operand::Reg(r) => *r,
@@ -1265,6 +1301,35 @@ mod tests {
             prog2.syscall_terminal
         );
         assert!(!prog2.syscall_terminal);
+    }
+
+    #[test]
+    fn sse_copies_lift_as_opaque_vectors() {
+        let base = 0x20000u64;
+        let code = [
+            0xf3, 0x0f, 0x10, 0x45, 0xf8, 0x0f, 0x28, 0xd0, 0x0f, 0x29, 0x45, 0xe8, 0xc3,
+        ];
+        let f = lift_code(&code, base);
+        let b = f.block(base).unwrap();
+        let xmm0 = Reg::new(crate::core::XMM_BASE, 16);
+        let xmm2 = Reg::new(crate::core::XMM_BASE + 2, 16);
+        assert!(b
+            .stmts
+            .iter()
+            .any(|s| matches!(s, Stmt::Set(r, Expr::Load(_, 4)) if *r == xmm0)));
+        assert!(b
+            .stmts
+            .iter()
+            .any(|s| matches!(s, Stmt::Set(r, Expr::Var(v)) if *r == xmm2 && *v == xmm0)));
+        assert!(b.stmts.iter().any(|s| matches!(
+            s,
+            Stmt::Store(_, 16, Expr::Var(v))
+                if v.slot >= crate::core::XMM_BASE
+        )));
+        assert!(
+            !b.stmts.iter().any(|s| matches!(s, Stmt::Raw(_))),
+            "copy sequences must not fall back to Raw"
+        );
     }
 
     #[test]

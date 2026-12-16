@@ -786,7 +786,7 @@ mod tests {
     #[test]
     fn bad_insn_ends_block() {
         let base = 0x6000u64;
-        let code = [0x0fu8, 0x57, 0xc3];
+        let code = [0x0fu8, 0x51, 0xc3];
         let bin = crate::loader::raw::parse(&code, base).unwrap();
         let prog = explore(&bin);
         let f = &prog.funcs[0];

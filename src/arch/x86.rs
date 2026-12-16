@@ -443,6 +443,157 @@ pub fn decode(bytes: &[u8], addr: u64) -> Insn {
                     repne: false,
                 };
             }
+            0x10 | 0x11 | 0x28 | 0x29 => {
+                let load = op2 == 0x10 || op2 == 0x28;
+                let kind = if op2 == 0x28 || op2 == 0x29 {
+                    if opsz == 2 {
+                        InsnKind::Movapd
+                    } else {
+                        InsnKind::Movaps
+                    }
+                } else if rep {
+                    InsnKind::Movss
+                } else if repne {
+                    InsnKind::Movsd
+                } else if opsz == 2 {
+                    InsnKind::Movupd
+                } else {
+                    InsnKind::Movups
+                };
+                let msize = match kind {
+                    InsnKind::Movss => 4,
+                    InsnKind::Movsd => 8,
+                    _ => 16,
+                };
+                let (m, rg, rm) = match read_mrm(bytes, p) {
+                    Some(v) => v,
+                    None => return bad(addr, p as u32),
+                };
+                let (dst, src) = if load {
+                    let d = xmm_reg(rg, rex.r);
+                    let s = if m == 3 {
+                        p += 1;
+                        Operand::Reg(xmm_reg(rm, rex.b))
+                    } else {
+                        match mem_operand(bytes, &mut p, m, rm, &rex, msize) {
+                            Some(mem) => Operand::Mem(mem),
+                            None => return bad(addr, p as u32),
+                        }
+                    };
+                    (Operand::Reg(d), s)
+                } else {
+                    let s = xmm_reg(rg, rex.r);
+                    let d = if m == 3 {
+                        p += 1;
+                        Operand::Reg(xmm_reg(rm, rex.b))
+                    } else {
+                        match mem_operand(bytes, &mut p, m, rm, &rex, msize) {
+                            Some(mem) => Operand::Mem(mem),
+                            None => return bad(addr, p as u32),
+                        }
+                    };
+                    (d, Operand::Reg(s))
+                };
+                return Insn {
+                    addr,
+                    len: p as u32,
+                    kind,
+                    ops: vec![dst, src],
+                    rep: false,
+                    repne: false,
+                };
+            }
+            0x57 | 0xEF => {
+                let kind = if op2 == 0x57 {
+                    InsnKind::Xorps
+                } else {
+                    InsnKind::Pxor
+                };
+                let (m, rg, rm) = match read_mrm(bytes, p) {
+                    Some(v) => v,
+                    None => return bad(addr, p as u32),
+                };
+                let d = Operand::Reg(xmm_reg(rg, rex.r));
+                let s = if m == 3 {
+                    p += 1;
+                    Operand::Reg(xmm_reg(rm, rex.b))
+                } else {
+                    match mem_operand(bytes, &mut p, m, rm, &rex, 16) {
+                        Some(mem) => Operand::Mem(mem),
+                        None => return bad(addr, p as u32),
+                    }
+                };
+                return Insn {
+                    addr,
+                    len: p as u32,
+                    kind,
+                    ops: vec![d, s],
+                    rep: false,
+                    repne: false,
+                };
+            }
+            0x2E | 0x2F | 0x58 | 0x59 | 0x5C | 0x5E => {
+                let stem = match op2 {
+                    0x58 => "add",
+                    0x59 => "mul",
+                    0x5C => "sub",
+                    0x5E => "div",
+                    0x2E => "ucomis",
+                    _ => "comis",
+                };
+                let scalar = if op2 >= 0x58 {
+                    rep || repne
+                } else {
+                    repne || opsz == 2
+                };
+                let mnem = if op2 >= 0x58 {
+                    match (rep, repne, opsz == 2) {
+                        (true, _, _) => format!("{stem}ss"),
+                        (_, true, _) => format!("{stem}sd"),
+                        (_, _, true) => format!("{stem}pd"),
+                        _ => format!("{stem}ps"),
+                    }
+                } else if opsz == 2 || repne {
+                    format!("{stem}d")
+                } else {
+                    format!("{stem}s")
+                };
+                let msize = if op2 >= 0x58 {
+                    if repne {
+                        8
+                    } else if rep {
+                        4
+                    } else {
+                        16
+                    }
+                } else if scalar {
+                    8
+                } else {
+                    4
+                };
+                let (m, rg, rm) = match read_mrm(bytes, p) {
+                    Some(v) => v,
+                    None => return bad(addr, p as u32),
+                };
+                let d = Operand::Reg(xmm_reg(rg, rex.r));
+                let s = if m == 3 {
+                    p += 1;
+                    Operand::Reg(xmm_reg(rm, rex.b))
+                } else {
+                    match mem_operand(bytes, &mut p, m, rm, &rex, msize) {
+                        Some(mem) => Operand::Mem(mem),
+                        None => return bad(addr, p as u32),
+                    }
+                };
+                return Insn {
+                    addr,
+                    len: p as u32,
+                    kind: InsnKind::Sse(mnem),
+                    ops: vec![d, s],
+                    rep: false,
+                    repne: false,
+                };
+            }
             0xB6 | 0xB7 | 0xBE | 0xBF => {
                 let srcsize = if op2 == 0xB6 || op2 == 0xBE { 1 } else { 2 };
                 let kind = if op2 == 0xB6 || op2 == 0xB7 {
@@ -1252,6 +1403,10 @@ fn read_mrm(b: &[u8], p: usize) -> Option<(u8, u8, u8)> {
     Some((v >> 6, (v >> 3) & 7, v & 7))
 }
 
+fn xmm_reg(bits: u8, ext: bool) -> Reg {
+    Reg::new(XMM_BASE + (bits | if ext { 8 } else { 0 }), 16)
+}
+
 fn wide(o: Operand) -> Operand {
     match o {
         Operand::Reg(r) => Operand::Reg(Reg::new(r.slot, 8)),
@@ -1448,5 +1603,50 @@ mod tests {
             let i = decode(c, 0);
             assert_eq!(i.len as usize, c.len(), "len mismatch for {c:02x?}");
         }
+    }
+
+    #[test]
+    fn sse_copies() {
+        assert_eq!(dis(&[0xf3, 0x0f, 0x10, 0xc1]), "movss xmm0, xmm1");
+        assert_eq!(
+            dis(&[0xf3, 0x0f, 0x11, 0x45, 0xf8]),
+            "movss dword ptr [rbp - 0x8], xmm0"
+        );
+        assert_eq!(
+            dis(&[0xf3, 0x0f, 0x10, 0x45, 0xf8]),
+            "movss xmm0, dword ptr [rbp - 0x8]"
+        );
+        assert_eq!(
+            dis(&[0xf2, 0x0f, 0x10, 0x45, 0xf8]),
+            "movsd xmm0, qword ptr [rbp - 0x8]"
+        );
+        assert_eq!(
+            dis(&[0xf2, 0x0f, 0x11, 0x45, 0xf8]),
+            "movsd qword ptr [rbp - 0x8], xmm0"
+        );
+        assert_eq!(
+            dis(&[0x0f, 0x28, 0x45, 0xf8]),
+            "movaps xmm0, xmmword ptr [rbp - 0x8]"
+        );
+        assert_eq!(
+            dis(&[0x0f, 0x29, 0x45, 0xf8]),
+            "movaps xmmword ptr [rbp - 0x8], xmm0"
+        );
+        assert_eq!(
+            dis(&[0x66, 0x0f, 0x28, 0x45, 0xf8]),
+            "movapd xmm0, xmmword ptr [rbp - 0x8]"
+        );
+        assert_eq!(
+            dis(&[0x0f, 0x10, 0x45, 0xf8]),
+            "movups xmm0, xmmword ptr [rbp - 0x8]"
+        );
+        assert_eq!(
+            dis(&[0x66, 0x0f, 0x11, 0x45, 0xf8]),
+            "movupd xmmword ptr [rbp - 0x8], xmm0"
+        );
+        assert_eq!(dis(&[0xf3, 0x44, 0x0f, 0x10, 0xc1]), "movss xmm8, xmm1");
+        assert_eq!(dis(&[0x0f, 0x28, 0xd1]), "movaps xmm2, xmm1");
+        let i = decode(&[0xf3, 0x0f, 0x10, 0xc1], 0);
+        assert!(!i.rep && !i.repne);
     }
 }
