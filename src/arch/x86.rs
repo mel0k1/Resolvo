@@ -1455,9 +1455,6 @@ fn decode_vex(bytes: &[u8], addr: u64, mut p: usize, op: u8) -> Insn {
             b1 & 0x1F,
         )
     };
-    if mmm != 1 {
-        return vex_bad(p as u32);
-    }
     let op2 = match rd_u8(bytes, p) {
         Some(v) => v,
         None => return vex_bad(p as u32),
@@ -1501,6 +1498,50 @@ fn decode_vex(bytes: &[u8], addr: u64, mut p: usize, op: u8) -> Insn {
             }),
         vsz,
     );
+    if mmm != 1 {
+        let stem = match op2 {
+            0x98 | 0xA8 | 0xB8 | 0x99 | 0xA9 | 0xB9 => "vfmadd",
+            0x9C | 0xAC | 0xBC | 0x9D | 0xAD | 0xBD => "vfnmadd",
+            0x9E | 0xAE | 0xBE | 0x9F | 0xAF | 0xBF => "vfmsub",
+            0x96 | 0xA6 | 0xB6 => "vfmaddsub",
+            0x97 | 0xA7 | 0xB7 => "vfmsubadd",
+            _ => "",
+        };
+        let (mnem, msize) = if stem.is_empty() {
+            (
+                format!("vop{}{:02x}", if mmm == 2 { "38" } else { "3a" }, op2),
+                vsz,
+            )
+        } else {
+            let round = match op2 & 0xF0 {
+                0x90 => "132",
+                0xA0 => "213",
+                _ => "231",
+            };
+            let sfx = match pp {
+                2 => "ss",
+                3 => "sd",
+                1 => "pd",
+                _ => "ps",
+            };
+            let ms = match pp {
+                2 => 4,
+                3 => 8,
+                _ => vsz,
+            };
+            (format!("{stem}{round}{sfx}"), ms)
+        };
+        match mem(msize, &mut p) {
+            Some(s2) => {
+                return done(
+                    InsnKind::Sse(mnem),
+                    vec![dst, Operand::Reg(vreg), s2],
+                    p as u32,
+                )
+            }
+            None => return vex_bad(p as u32),
+        }
+    }
     match op2 {
         0x10 | 0x28 => {
             let (kind, msize) = match (op2, pp) {
@@ -1841,6 +1882,14 @@ mod tests {
         assert_eq!(
             dis(&[0xc4, 0xe1, 0x71, 0xef, 0xc1]),
             "vpxor xmm0, xmm1, xmm1"
+        );
+        assert_eq!(
+            dis(&[0xc4, 0xe2, 0xf1, 0x99, 0xc0]),
+            "vfmadd132pd xmm0, xmm1, xmm0"
+        );
+        assert_eq!(
+            dis(&[0xc4, 0xe3, 0x79, 0x57, 0xc1]),
+            "vop3a57 xmm0, xmm0, xmm1"
         );
     }
 }
