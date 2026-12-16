@@ -11,7 +11,7 @@ The analysis core (IR, lifter, dataflow, structurer, deobfuscator) is implemente
 ## Features
 
 - Input formats: PE32+ (`.exe` / `.dll`), ELF64 (executables and shared objects), raw files with an explicit base address
-- Built-in x86-64 decoder: legacy and REX prefixes, ModRM/SIB addressing, RIP-relative operands, the common integer ISA (moves, ALU, shifts, multiplies, divides, stack ops, branches, calls, setcc/cmovcc, bit tests, string instructions, `endbr64`), unknown opcodes never abort analysis
+- Built-in x86-64 decoder: legacy and REX prefixes, ModRM/SIB addressing, RIP-relative operands, the common integer ISA (moves, ALU, shifts, multiplies, divides, stack ops, branches, calls, setcc/cmovcc, bit tests, string instructions, `endbr64`), SSE vector copies and FP arithmetic (`movss`/`movsd`/`movaps`/`movups`/`movapd`/`movupd` lifted as opaque vector values, `pxor`/`xorps` zeroing, scalar add/mul/sub/div decoded), unknown opcodes never abort analysis
 - Function discovery from the entry point, symbol tables, exports and call targets; imported functions are named through their GOT/IAT slots and PLT stubs, so decompiled code shows `printf()` instead of a stub address; indirect jumps are resolved through jump-table detection
 - IR with exact sub-register semantics (writes to `eax` clear the upper half of `rax`, writes to `al` merge into it) and symbolic flag registers; a refinement pass turns `cmp`/`test` plus `jcc` sequences into real C conditions
 - Dataflow analyses: constant propagation and folding, copy propagation, dead code elimination, algebraic simplification (including a set of mixed boolean-arithmetic identities used by obfuscators)
@@ -81,7 +81,7 @@ resolvo disasm <file> --base <addr>
 cargo test
 ```
 
-Unit tests cover the decoder against hand-assembled encodings, the loaders against minimal crafted images, the lifter against sub-register and flag semantics, and the structurer against CFG patterns. Integration tests run the whole pipeline on bytes assembled in code.
+Unit tests cover the decoder against hand-assembled encodings, the loaders against minimal crafted images, the lifter against sub-register and flag semantics, and the structurer against CFG patterns. Integration tests run the whole pipeline on bytes assembled in code. An acceptance corpus compiles small C functions with gcc at -O0 and -O2 and checks the structured decompiled output (loops, branches, returns) whenever a compiler is available.
 
 Development plans and priorities live in [ROADMAP.md](ROADMAP.md).
 
