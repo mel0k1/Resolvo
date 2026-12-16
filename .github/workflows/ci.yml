@@ -18,6 +18,16 @@ jobs:
       - run: cargo build --release
       - run: cargo test
 
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+
   emul:
     runs-on: ubuntu-latest
     steps:
