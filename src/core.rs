@@ -87,6 +87,13 @@ pub fn reg_name(slot: u8, size: u8, offset: u8) -> &'static str {
             "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9",
             "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15",
         ];
+        const NY: [&str; 16] = [
+            "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9",
+            "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15",
+        ];
+        if size == 32 {
+            return NY[(slot - XMM_BASE) as usize];
+        }
         return NX[(slot - XMM_BASE) as usize];
     }
     if slot >= 40 {
@@ -295,6 +302,14 @@ pub enum InsnKind {
     Movupd,
     Xorps,
     Pxor,
+    Vxorps,
+    Vpxor,
+    VMovss,
+    VMovsd,
+    VMovaps,
+    VMovapd,
+    VMovups,
+    VMovupd,
     Sse(String),
 }
 
@@ -381,6 +396,14 @@ impl InsnKind {
             InsnKind::Movupd => "movupd".into(),
             InsnKind::Xorps => "xorps".into(),
             InsnKind::Pxor => "pxor".into(),
+            InsnKind::Vxorps => "vxorps".into(),
+            InsnKind::Vpxor => "vpxor".into(),
+            InsnKind::VMovss => "vmovss".into(),
+            InsnKind::VMovsd => "vmovsd".into(),
+            InsnKind::VMovaps => "vmovaps".into(),
+            InsnKind::VMovapd => "vmovapd".into(),
+            InsnKind::VMovups => "vmovups".into(),
+            InsnKind::VMovupd => "vmovupd".into(),
             InsnKind::Sse(m) => m.clone(),
         }
     }

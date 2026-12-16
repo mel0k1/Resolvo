@@ -442,7 +442,13 @@ fn lift_insn(lf: &mut Lifter, insn: &Insn, next: u64) -> Option<FlagCtx> {
         | InsnKind::Movaps
         | InsnKind::Movapd
         | InsnKind::Movups
-        | InsnKind::Movupd => {
+        | InsnKind::Movupd
+        | InsnKind::VMovss
+        | InsnKind::VMovsd
+        | InsnKind::VMovaps
+        | InsnKind::VMovapd
+        | InsnKind::VMovups
+        | InsnKind::VMovupd => {
             match (&insn.ops[0], &insn.ops[1]) {
                 (Operand::Reg(d), src) => {
                     let val = read_operand(src, next, src.size().max(1));
@@ -455,17 +461,23 @@ fn lift_insn(lf: &mut Lifter, insn: &Insn, next: u64) -> Option<FlagCtx> {
             }
             None
         }
-        InsnKind::Pxor | InsnKind::Xorps => {
-            match (&insn.ops[0], &insn.ops[1]) {
-                (Operand::Reg(d), Operand::Reg(s)) if d == s => {
-                    lf.emit(Stmt::Set(*d, Expr::imm(0, 16)));
+        InsnKind::Pxor | InsnKind::Xorps | InsnKind::Vpxor | InsnKind::Vxorps => {
+            let dst = match &insn.ops[0] {
+                Operand::Reg(r) => *r,
+                _ => {
+                    lf.emit(Stmt::Raw(insn.to_string()));
+                    return None;
                 }
-                (Operand::Reg(d), src) => {
-                    let v = read_operand(src, next, src.size().max(1));
-                    let cur = Expr::var(*d);
-                    lf.emit(Stmt::Set(*d, Expr::bin(BinOp::Xor, cur, v, 16)));
-                }
-                _ => lf.emit(Stmt::Raw(insn.to_string())),
+            };
+            let s1 = read_operand(&insn.ops[1], next, insn.ops[1].size().max(1));
+            let s2 = match insn.ops.get(2) {
+                Some(o) => read_operand(o, next, o.size().max(1)),
+                None => read_operand(&insn.ops[1], next, insn.ops[1].size().max(1)),
+            };
+            if s1 == s2 {
+                lf.emit(Stmt::Set(dst, Expr::imm(0, dst.size)));
+            } else {
+                lf.emit(Stmt::Set(dst, Expr::bin(BinOp::Xor, s1, s2, dst.size)));
             }
             None
         }

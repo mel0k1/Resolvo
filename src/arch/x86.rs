@@ -219,6 +219,10 @@ pub fn decode(bytes: &[u8], addr: u64) -> Insn {
     p += 1;
     let end_of = |p: usize| addr + p as u64;
 
+    if op == 0xC4 || op == 0xC5 {
+        return decode_vex(bytes, addr, p, op);
+    }
+
     if op == 0x0F {
         if p >= n {
             return bad(addr, p as u32);
@@ -1407,6 +1411,175 @@ fn xmm_reg(bits: u8, ext: bool) -> Reg {
     Reg::new(XMM_BASE + (bits | if ext { 8 } else { 0 }), 16)
 }
 
+fn decode_vex(bytes: &[u8], addr: u64, mut p: usize, op: u8) -> Insn {
+    let vex_bad = |len: u32| Insn {
+        addr,
+        len,
+        kind: InsnKind::Bad,
+        ops: Vec::new(),
+        rep: false,
+        repne: false,
+    };
+    let (r, x, b, vvvv, vlen, pp, mmm) = if op == 0xC5 {
+        let v = match rd_u8(bytes, p) {
+            Some(v) => v,
+            None => return vex_bad(p as u32),
+        };
+        p += 1;
+        (
+            (v & 0x80) == 0,
+            false,
+            false,
+            (v >> 3) & 0xF,
+            v & 0x04 != 0,
+            v & 0x03,
+            1u8,
+        )
+    } else {
+        let b1 = match rd_u8(bytes, p) {
+            Some(v) => v,
+            None => return vex_bad(p as u32),
+        };
+        let b2 = match rd_u8(bytes, p + 1) {
+            Some(v) => v,
+            None => return vex_bad((p + 1) as u32),
+        };
+        p += 2;
+        (
+            (b1 & 0x80) == 0,
+            (b1 & 0x40) == 0,
+            (b1 & 0x20) == 0,
+            (b2 >> 3) & 0xF,
+            b2 & 0x04 != 0,
+            b2 & 0x03,
+            b1 & 0x1F,
+        )
+    };
+    if mmm != 1 {
+        return vex_bad(p as u32);
+    }
+    let op2 = match rd_u8(bytes, p) {
+        Some(v) => v,
+        None => return vex_bad(p as u32),
+    };
+    p += 1;
+    let vsz = if vlen { 32u8 } else { 16u8 };
+    let xr = |bits: u8, ext: bool| Reg::new(XMM_BASE + (bits | if ext { 8 } else { 0 }), vsz);
+    let (m, rg, rm) = match read_mrm(bytes, p) {
+        Some(v) => v,
+        None => return vex_bad(p as u32),
+    };
+    let vex_rex = Rex {
+        w: false,
+        r,
+        x,
+        b,
+        present: true,
+    };
+    let mem = |msize: u8, p: &mut usize| -> Option<Operand> {
+        if m == 3 {
+            *p += 1;
+            return Some(Operand::Reg(xr(rm, b)));
+        }
+        mem_operand(bytes, p, m, rm, &vex_rex, msize).map(Operand::Mem)
+    };
+    let done = |kind, ops: Vec<Operand>, len: u32| Insn {
+        addr,
+        len,
+        kind,
+        ops,
+        rep: false,
+        repne: false,
+    };
+    let dst = Operand::Reg(xr(rg, r));
+    let vreg = Reg::new(
+        XMM_BASE
+            + (if vvvv == 0xF {
+                rg | if r { 8 } else { 0 }
+            } else {
+                0xF ^ vvvv
+            }),
+        vsz,
+    );
+    match op2 {
+        0x10 | 0x28 => {
+            let (kind, msize) = match (op2, pp) {
+                (0x28, 1) => (InsnKind::VMovapd, vsz),
+                (0x28, _) => (InsnKind::VMovaps, vsz),
+                (_, 2) => (InsnKind::VMovss, 4),
+                (_, 3) => (InsnKind::VMovsd, 8),
+                (_, 1) => (InsnKind::VMovupd, vsz),
+                _ => (InsnKind::VMovups, vsz),
+            };
+            match mem(msize, &mut p) {
+                Some(src) => done(kind, vec![dst, src], p as u32),
+                None => vex_bad(p as u32),
+            }
+        }
+        0x11 | 0x29 => {
+            let (kind, msize) = match (op2, pp) {
+                (0x29, 1) => (InsnKind::VMovapd, vsz),
+                (0x29, _) => (InsnKind::VMovaps, vsz),
+                (_, 2) => (InsnKind::VMovss, 4),
+                (_, 3) => (InsnKind::VMovsd, 8),
+                (_, 1) => (InsnKind::VMovupd, vsz),
+                _ => (InsnKind::VMovups, vsz),
+            };
+            match mem(msize, &mut p) {
+                Some(d) => done(kind, vec![d, Operand::Reg(xr(rg, r))], p as u32),
+                None => vex_bad(p as u32),
+            }
+        }
+        0x57 | 0xEF => {
+            let kind = match (op2, pp) {
+                (0x57, 0) => InsnKind::Xorps,
+                (0x57, _) => InsnKind::Vxorps,
+                (_, 0) => InsnKind::Pxor,
+                _ => InsnKind::Vpxor,
+            };
+            match mem(vsz, &mut p) {
+                Some(s2) => done(kind, vec![dst, Operand::Reg(vreg), s2], p as u32),
+                None => vex_bad(p as u32),
+            }
+        }
+        0x58 | 0x59 | 0x5C | 0x5E => {
+            let stem = match op2 {
+                0x58 => "add",
+                0x59 => "mul",
+                0x5C => "sub",
+                _ => "div",
+            };
+            let (sfx, msize) = match pp {
+                2 => ("ss", 4),
+                3 => ("sd", 8),
+                1 => ("pd", vsz),
+                _ => ("ps", vsz),
+            };
+            match mem(msize, &mut p) {
+                Some(s2) => done(
+                    InsnKind::Sse(format!("v{stem}{sfx}")),
+                    vec![dst, Operand::Reg(vreg), s2],
+                    p as u32,
+                ),
+                None => vex_bad(p as u32),
+            }
+        }
+        0x2E | 0x2F => {
+            let stem = if op2 == 0x2E { "ucomis" } else { "comis" };
+            let (sfx, msize) = if pp == 1 { ("d", 8) } else { ("s", 4) };
+            match mem(msize, &mut p) {
+                Some(s2) => done(
+                    InsnKind::Sse(format!("v{stem}{sfx}")),
+                    vec![dst, s2],
+                    p as u32,
+                ),
+                None => vex_bad(p as u32),
+            }
+        }
+        _ => vex_bad(p as u32),
+    }
+}
+
 fn wide(o: Operand) -> Operand {
     match o {
         Operand::Reg(r) => Operand::Reg(Reg::new(r.slot, 8)),
@@ -1648,5 +1821,26 @@ mod tests {
         assert_eq!(dis(&[0x0f, 0x28, 0xd1]), "movaps xmm2, xmm1");
         let i = decode(&[0xf3, 0x0f, 0x10, 0xc1], 0);
         assert!(!i.rep && !i.repne);
+    }
+
+    #[test]
+    fn vex_avx() {
+        assert_eq!(dis(&[0xc5, 0xf9, 0xef, 0xc0]), "vpxor xmm0, xmm0, xmm0");
+        assert_eq!(dis(&[0xc5, 0xfd, 0xef, 0xc0]), "vpxor ymm0, ymm0, ymm0");
+        assert_eq!(dis(&[0xc5, 0xf8, 0x28, 0xc1]), "vmovaps xmm0, xmm1");
+        assert_eq!(dis(&[0xc5, 0xf3, 0x58, 0xd0]), "vaddsd xmm2, xmm1, xmm0");
+        assert_eq!(
+            dis(&[0xc5, 0xfb, 0x11, 0x45, 0xf8]),
+            "vmovsd qword ptr [rbp - 0x8], xmm0"
+        );
+        assert_eq!(
+            dis(&[0xc5, 0xfa, 0x10, 0x45, 0xf8]),
+            "vmovss xmm0, dword ptr [rbp - 0x8]"
+        );
+        assert_eq!(dis(&[0xc5, 0xf9, 0x2e, 0xc1]), "vucomisd xmm0, xmm1");
+        assert_eq!(
+            dis(&[0xc4, 0xe1, 0x71, 0xef, 0xc1]),
+            "vpxor xmm0, xmm1, xmm1"
+        );
     }
 }
