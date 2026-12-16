@@ -236,9 +236,9 @@ fn ncpd(pdoms: &DomTree, a: u64, b: u64) -> Option<u64> {
         if chain_a.contains(&cur) {
             return Some(cur);
         }
-        match pdoms.idom.get(&cur) {
-            Some(p) => cur = *p,
-            None => return None,
+        {
+            let p = pdoms.idom.get(&cur)?;
+            cur = *p
         }
     }
 }
@@ -291,9 +291,9 @@ impl<'a> Structurer<'a> {
         {
             return None;
         }
-        let loop_primary = match self.loops.get(&header) {
-            Some(l) => l.primary_exit,
-            None => return None,
+        let loop_primary = {
+            let l = self.loops.get(&header)?;
+            l.primary_exit
         };
         let body = self.loops[&header].body.clone();
         let block = &self.blocks[&header];

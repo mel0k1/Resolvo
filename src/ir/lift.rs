@@ -372,10 +372,8 @@ fn addr_expr(m: &MemOperand, next_addr: u64) -> Expr {
         parts.push(scaled);
     }
     let has_imm_part = parts.iter().any(|p| matches!(p, Expr::Imm(_, _)));
-    if (m.disp != 0 && !has_imm_part) || parts.is_empty() {
-        if m.disp != 0 || parts.is_empty() {
-            parts.push(Expr::imm(m.disp, 8));
-        }
+    if ((m.disp != 0 && !has_imm_part) || parts.is_empty()) && (m.disp != 0 || parts.is_empty()) {
+        parts.push(Expr::imm(m.disp, 8));
     }
     let mut iter = parts.into_iter();
     let first = iter.next().unwrap_or(Expr::imm(0, 8));

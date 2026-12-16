@@ -77,11 +77,11 @@ pub fn parse(data: &[u8]) -> Result<Binary, String> {
         } else {
             continue;
         };
-        if !reloc_names.contains_key(&r.r_offset) {
+        if let std::collections::hash_map::Entry::Vacant(e) = reloc_names.entry(r.r_offset) {
             if let Some(sym) = elf.dynsyms.get(r.r_sym) {
                 if let Some(name) = elf.dynstrtab.get_at(sym.st_name) {
                     if !name.is_empty() {
-                        reloc_names.insert(r.r_offset, (name.to_string(), kind));
+                        e.insert((name.to_string(), kind));
                     }
                 }
             }
@@ -111,16 +111,14 @@ pub fn parse(data: &[u8]) -> Result<Binary, String> {
             let in_exec = sections
                 .iter()
                 .any(|s| s.flags.x && v >= s.va && v < s.va + s.vsize);
-            if in_exec {
-                if kind == SymKind::Import {
-                    for stub in [v, v.saturating_sub(6)] {
-                        symbols.push(Symbol {
-                            name: name.clone(),
-                            addr: stub,
-                            size: 0,
-                            kind: SymKind::Import,
-                        });
-                    }
+            if in_exec && kind == SymKind::Import {
+                for stub in [v, v.saturating_sub(6)] {
+                    symbols.push(Symbol {
+                        name: name.clone(),
+                        addr: stub,
+                        size: 0,
+                        kind: SymKind::Import,
+                    });
                 }
             }
         }

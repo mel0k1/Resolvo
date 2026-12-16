@@ -35,10 +35,12 @@ pub struct Sig {
 fn scan_reads(e: &Expr, defined: &HashSet<u8>, args: &mut Vec<u8>) {
     match e {
         Expr::Var(r) => {
-            if r.slot < 16 && ARG_SLOTS.contains(&r.slot) && !defined.contains(&r.slot) {
-                if !args.contains(&r.slot) {
-                    args.push(r.slot);
-                }
+            if r.slot < 16
+                && ARG_SLOTS.contains(&r.slot)
+                && !defined.contains(&r.slot)
+                && !args.contains(&r.slot)
+            {
+                args.push(r.slot);
             }
         }
         Expr::Load(a, _) => scan_reads(a, defined, args),
@@ -293,6 +295,29 @@ pub fn signature(f: &IRFunction) -> Sig {
     }
 }
 
+pub fn ret_with_ext_calls(f: &mut IRFunction, names: &HashMap<u64, String>) {
+    if f.has_ret {
+        return;
+    }
+    let mut calls_ret = false;
+    for b in f.blocks.values() {
+        for s in &b.stmts {
+            if let Stmt::Call(Some(t), None) = s {
+                if let Some(name) = names.get(t) {
+                    if let Some(ext) = crate::decomp::ext::lookup(name) {
+                        if ext.ret != crate::decomp::ext::CType::Void {
+                            calls_ret = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if calls_ret {
+        f.has_ret = true;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -401,28 +426,5 @@ mod tests {
         let sig = signature(&f);
         assert_eq!(sig.args, vec![7]);
         assert_eq!(sig.arg_types, vec![ArgType::U64]);
-    }
-}
-
-pub fn ret_with_ext_calls(f: &mut IRFunction, names: &HashMap<u64, String>) {
-    if f.has_ret {
-        return;
-    }
-    let mut calls_ret = false;
-    for b in f.blocks.values() {
-        for s in &b.stmts {
-            if let Stmt::Call(Some(t), None) = s {
-                if let Some(name) = names.get(t) {
-                    if let Some(ext) = crate::decomp::ext::lookup(name) {
-                        if ext.ret != crate::decomp::ext::CType::Void {
-                            calls_ret = true;
-                        }
-                    }
-                }
-            }
-        }
-    }
-    if calls_ret {
-        f.has_ret = true;
     }
 }

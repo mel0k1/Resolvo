@@ -220,13 +220,15 @@ fn tab_resolve_indexed(v: &TabVal) -> Option<(u64, u64)> {
     }
 }
 
+type JumpTable = (u64, Vec<u64>, Option<(u8, Option<u64>)>);
+
 fn tab_targets(
     bin: &Binary,
     ot: u64,
     elem: u64,
     base: u64,
     snap: Option<(u8, Option<u64>)>,
-) -> Option<(u64, Vec<u64>, Option<(u8, Option<u64>)>)> {
+) -> Option<JumpTable> {
     let mut targets = Vec::new();
     for i in 0..MAX_TABLE_ENTRIES {
         let Some(raw) = bin.read_u64(ot + (i as u64) * elem) else {
@@ -246,11 +248,7 @@ fn tab_targets(
     }
 }
 
-fn detect_two_level_table(
-    bin: &Binary,
-    insns: &[Insn],
-    jump: &Operand,
-) -> Option<(u64, Vec<u64>, Option<(u8, Option<u64>)>)> {
+fn detect_two_level_table(bin: &Binary, insns: &[Insn], jump: &Operand) -> Option<JumpTable> {
     let mut map: HashMap<u8, TabVal> = HashMap::new();
     let mut idx_slot: Option<u8> = None;
     let mut idx_pos: usize = 0;
@@ -327,8 +325,8 @@ fn detect_two_level_table(
     match (&v, base) {
         (TabVal::Sum(x, y), None) => {
             let base = match (&**x, &**y) {
-                (TabVal::Lea(b), other) if matches!(tab_resolve_indexed(other), Some(_)) => *b,
-                (other, TabVal::Lea(b)) if matches!(tab_resolve_indexed(other), Some(_)) => *b,
+                (TabVal::Lea(b), other) if tab_resolve_indexed(other).is_some() => *b,
+                (other, TabVal::Lea(b)) if tab_resolve_indexed(other).is_some() => *b,
                 _ => return None,
             };
             let indexed = if tab_resolve_indexed(x).is_some() {

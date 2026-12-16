@@ -174,15 +174,15 @@ fn cstring(data: &[u8], off: usize, cap: usize) -> String {
 mod tests {
     use super::{Binary, Format, SymKind};
 
-    fn w16(b: &mut Vec<u8>, off: usize, v: u16) {
+    fn w16(b: &mut [u8], off: usize, v: u16) {
         b[off..off + 2].copy_from_slice(&v.to_le_bytes());
     }
 
-    fn w32(b: &mut Vec<u8>, off: usize, v: u32) {
+    fn w32(b: &mut [u8], off: usize, v: u32) {
         b[off..off + 4].copy_from_slice(&v.to_le_bytes());
     }
 
-    fn w64(b: &mut Vec<u8>, off: usize, v: u64) {
+    fn w64(b: &mut [u8], off: usize, v: u64) {
         b[off..off + 8].copy_from_slice(&v.to_le_bytes());
     }
 
@@ -229,7 +229,7 @@ mod tests {
         w16(&mut b, 0x3a, 64);
         w16(&mut b, 0x3c, if with_symbols { 2 } else { 0 });
         b.resize(120, 0);
-        w64(&mut b, 0x40 + 0, 1);
+        w64(&mut b, 0x40, 1);
         w32(&mut b, 0x40 + 4, 5);
         w64(&mut b, 0x40 + 8, code_off as u64);
         w64(&mut b, 0x40 + 16, 0x400000);

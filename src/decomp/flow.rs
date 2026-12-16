@@ -206,10 +206,8 @@ pub fn simplify(e: &Expr) -> Expr {
                         return Expr::imm(0, size);
                     }
                 }
-                BinOp::Shl | BinOp::Shr | BinOp::Sar => {
-                    if bi == Some(0) {
-                        return sa;
-                    }
+                BinOp::Shl | BinOp::Shr | BinOp::Sar if bi == Some(0) => {
+                    return sa;
                 }
                 _ => {}
             }
@@ -640,11 +638,8 @@ pub fn propagate(f: &mut IRFunction, fold: bool) {
                 simplify_stmt(s);
                 update_env(s, &mut in_env);
             }
-            match &mut b.term {
-                Term::Branch(c, _, _) => {
-                    *c = simplify(c);
-                }
-                _ => {}
+            if let Term::Branch(c, _, _) = &mut b.term {
+                *c = simplify(c);
             }
             let out_env = in_env;
             match envs.get(addr) {
@@ -859,12 +854,7 @@ pub fn dead_code(f: &mut IRFunction) {
                 match s {
                     Stmt::Set(r, _) => {
                         let dm = def_mask(r);
-                        let live_part = dm & *cur.get(&r.slot).unwrap_or(&0);
-                        if live_part != 0 {
-                            *cur.entry(r.slot).or_insert(0) &= !dm;
-                        } else {
-                            *cur.entry(r.slot).or_insert(0) &= !dm;
-                        }
+                        *cur.entry(r.slot).or_insert(0) &= !dm;
                     }
                     Stmt::Cmov(_, d, _) => {
                         let dm = def_mask(d);

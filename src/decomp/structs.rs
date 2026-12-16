@@ -249,8 +249,8 @@ pub fn infer(f: &IRFunction) -> FrameInfo {
     let mut comps: HashMap<u8, Vec<u8>> = HashMap::new();
     let mut all_slots: Vec<u8> = c
         .sizes
-        .iter()
-        .filter_map(|(k, _)| match *k {
+        .keys()
+        .filter_map(|k| match *k {
             FieldKey::Base(s, _) => Some(s),
             _ => None,
         })
@@ -426,7 +426,7 @@ mod tests {
             Term::Ret(None),
         );
         let fi = infer(&f);
-        assert!(fi.locals.get(&8).is_none());
+        assert!(!fi.locals.contains_key(&8));
     }
 
     #[test]
@@ -508,7 +508,7 @@ mod tests {
             Term::Ret(None),
         );
         let fi = infer(&f);
-        assert!(fi.structs.get(&7).is_some());
+        assert!(fi.structs.contains_key(&7));
         assert_eq!(fi.canonical.get(&14), Some(&7));
         let s = fi.structs.get(&7).unwrap();
         assert_eq!(s.fields.get(&0).unwrap().size, 4);

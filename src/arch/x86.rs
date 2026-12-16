@@ -1028,7 +1028,7 @@ pub fn decode(bytes: &[u8], addr: u64) -> Insn {
         }
         0xC9 => Some((InsnKind::Leave, vec![])),
         0xCC => Some((InsnKind::Int3, vec![])),
-        0xE0 | 0xE1 | 0xE2 | 0xE3 => {
+        0xE0..=0xE3 => {
             let rel = match rd_i8(bytes, p) {
                 Some(v) => v,
                 None => return bad(addr, p as u32),
@@ -1115,7 +1115,7 @@ pub fn decode(bytes: &[u8], addr: u64) -> Insn {
         }
         0xF8 => Some((InsnKind::Clc, vec![])),
         0xF9 => Some((InsnKind::Stc, vec![])),
-        0xFA | 0xFB | 0xFC | 0xFD => Some((InsnKind::Fence, vec![])),
+        0xFA..=0xFD => Some((InsnKind::Fence, vec![])),
         0xFE => {
             let (m, rg, rm) = match read_mrm(bytes, p) {
                 Some(v) => v,

@@ -598,9 +598,12 @@ fn emit_function_inner(bin: &crate::loader::Binary, f: &IRFunction) -> String {
         if line.is_empty() {
             continue;
         }
-        if line.ends_with("{") || line.ends_with("}:;") || line.ends_with(":;") {
-            out.push_str(&format!("{line}\n"));
-        } else if line == "}" || line == "} else {" {
+        if line.ends_with("{")
+            || line.ends_with("}:;")
+            || line.ends_with(":;")
+            || line == "}"
+            || line == "} else {"
+        {
             out.push_str(&format!("{line}\n"));
         } else {
             out.push_str(&format!("  {line}\n"));

@@ -128,7 +128,7 @@ pub fn run_on_program(
     (funcs, report, diffs)
 }
 
-fn junk_pass(funcs: &mut Vec<IRFunction>, notes: &mut Vec<String>) {
+fn junk_pass(funcs: &mut [IRFunction], notes: &mut Vec<String>) {
     let mut removed = 0usize;
     for f in funcs.iter_mut() {
         for b in f.blocks.values_mut() {
@@ -144,7 +144,7 @@ fn junk_pass(funcs: &mut Vec<IRFunction>, notes: &mut Vec<String>) {
     notes.push(format!("removed {removed} nop/self-copy statements"));
 }
 
-fn opaque_pass(funcs: &mut Vec<IRFunction>, notes: &mut Vec<String>) {
+fn opaque_pass(funcs: &mut [IRFunction], notes: &mut Vec<String>) {
     let mut folded = 0usize;
     for f in funcs.iter_mut() {
         for b in f.blocks.values_mut() {
@@ -164,7 +164,7 @@ fn opaque_pass(funcs: &mut Vec<IRFunction>, notes: &mut Vec<String>) {
     notes.push(format!("folded {folded} constant/opaque branches"));
 }
 
-fn constprop_pass(funcs: &mut Vec<IRFunction>, notes: &mut Vec<String>) {
+fn constprop_pass(funcs: &mut [IRFunction], notes: &mut Vec<String>) {
     let mut folded = 0usize;
     for f in funcs.iter_mut() {
         for _ in 0..3 {
@@ -187,7 +187,7 @@ fn count_branches(f: &IRFunction) -> usize {
         .count()
 }
 
-fn threads_pass(funcs: &mut Vec<IRFunction>, notes: &mut Vec<String>) {
+fn threads_pass(funcs: &mut [IRFunction], notes: &mut Vec<String>) {
     let mut redirected = 0usize;
     for f in funcs.iter_mut() {
         for _ in 0..4 {
@@ -262,7 +262,7 @@ fn resolve_chain(mut t: u64, redir: &HashMap<u64, u64>) -> u64 {
     t
 }
 
-fn unflat_pass(funcs: &mut Vec<IRFunction>, notes: &mut Vec<String>) {
+fn unflat_pass(funcs: &mut [IRFunction], notes: &mut Vec<String>) {
     let mut rewired = 0usize;
     for f in funcs.iter_mut() {
         let state_slot = find_state_slot(f);
@@ -532,7 +532,7 @@ fn strings_pass(bin: &Binary, funcs: &[IRFunction], notes: &mut Vec<String>) {
                             )
                     })
                     .count();
-                let has_zero = bytes[start..j].iter().any(|b| *b == 0);
+                let has_zero = bytes[start..j].contains(&0);
                 let unique = decoded
                     .chars()
                     .collect::<std::collections::HashSet<_>>()

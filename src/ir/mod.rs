@@ -196,7 +196,7 @@ pub fn flag_reg(id: u8) -> Reg {
 }
 
 fn size_bits(size: u8) -> u32 {
-    let bits = (size.max(1).min(8) as u32) * 8;
+    let bits = (size as u32).clamp(1, 8) * 8;
     bits - 1
 }
 
